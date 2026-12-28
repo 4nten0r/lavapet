@@ -1,6 +1,9 @@
-"""Testes do backend: segurança e regras da agenda. Rodar: python -m unittest discover -s tests"""
+"""Testes do backend: segurança e regras da agenda.
+
+Rodar: python -m unittest discover -s tests
+Com TEST_DATABASE_URL roda em Postgres. O banco é APAGADO a cada teste, por isso o nome precisa terminar em _teste.
+"""
 import os
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -18,7 +21,11 @@ AMBIENTE = {
     "DEFAULT_PETSHOP_NAME": "Loja Teste",
     "CORS_ORIGINS": "",
     "TRUST_PROXY": "",
+    "VERCEL": "",
+    "DATABASE_URL": os.getenv("TEST_DATABASE_URL", ""),
 }
+if AMBIENTE["DATABASE_URL"] and not AMBIENTE["DATABASE_URL"].split("?")[0].endswith("_teste"):
+    sys.exit("TEST_DATABASE_URL precisa apontar para um banco com nome terminado em _teste.")
 os.environ.update(AMBIENTE, DB_PATH=str(Path(TMP.name) / "teste.db"))
 sys.path.insert(0, str(RAIZ))
 import server  # noqa: E402
@@ -35,8 +42,14 @@ def dia_util(semanas=1):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        for sufixo in ("", "-journal"):
-            Path(str(server.DB_PATH) + sufixo).unlink(missing_ok=True)
+        if server.DATABASE_URL:
+            conn = server.get_db()
+            conn.execute("DROP TABLE IF EXISTS appointments, petshop_settings, users, petshops, login_falhas, reservas_recentes")
+            conn.commit()
+            conn.close()
+        else:
+            for sufixo in ("", "-journal"):
+                Path(str(server.DB_PATH) + sufixo).unlink(missing_ok=True)
         server._db_pronto = False
         self.c = server.app.test_client()
         self.admin = self.entrar("gestor@teste.local", "senha-de-teste")
@@ -79,10 +92,16 @@ class Seguranca(Base):
                                env={**os.environ, "JWT_SECRET": segredo})
             self.assertNotEqual(r.returncode, 0, segredo)
 
+    def test_na_vercel_exige_postgres(self):
+        r = subprocess.run([sys.executable, "-c", "import server"], cwd=RAIZ, capture_output=True, text=True,
+                           env={**os.environ, "VERCEL": "1", "DATABASE_URL": ""})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("DATABASE_URL", r.stderr)
+
     def test_nao_cria_admin_com_senha_padrao(self):
         for senha in ("", "123456", "troque-por-uma-senha-forte"):
             r = subprocess.run([sys.executable, "-c", "import server; server.init_db()"], cwd=RAIZ, capture_output=True,
-                               env={**os.environ, "ADMIN_PASSWORD": senha, "DB_PATH": f"{TMP.name}/novo.db"})
+                               env={**os.environ, "DATABASE_URL": "", "ADMIN_PASSWORD": senha, "DB_PATH": f"{TMP.name}/novo.db"})
             self.assertNotEqual(r.returncode, 0, senha)
 
     def test_usuarios_sem_hash(self):
@@ -205,9 +224,11 @@ class Agenda(Base):
         balcao = {"pet": "B", "tutor": "T", "servico": "Banho", "data": self.dia, "hora": "09:00"}
         self.assertEqual(self.c.post("/api/appointments", headers=self.admin, json=balcao,
                                      environ_overrides={"REMOTE_ADDR": "10.0.0.1"}).status_code, 201)
-        with sqlite3.connect(server.DB_PATH) as conn:
-            self.assertNotIn("10.0.0.1", str(conn.execute("SELECT * FROM reservas_recentes").fetchall()))
-            conn.execute("UPDATE reservas_recentes SET quando = quando - 3601")
+        conn = server.get_db()
+        guardado = [dict(r) for r in conn.execute("SELECT * FROM reservas_recentes").fetchall()]
+        self.assertNotIn("10.0.0.1", str(guardado))
+        conn.execute("UPDATE reservas_recentes SET quando = quando - 3601")
+        conn.commit()
         conn.close()
         self.assertEqual(tentar(50), 201)  # libera depois de uma hora
 
@@ -247,9 +268,20 @@ class Agenda(Base):
                        {"capacidade": 0}, {"horarios": ["99:00"]}, {"diasFechados": [9]}, {"diasFechados": 1}):
             self.assertEqual(self.configurar(**campos).status_code, 400, campos)
 
+    def test_texto_malicioso_nao_derruba(self):
+        r = self.reservar(pet="Re\x00x\ud800 % ? '")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.json["appointment"]["pet"], "Rex % ? '")
+
+    def test_varias_instancias_subindo_juntas(self):
+        with ThreadPoolExecutor(6) as ex:
+            list(ex.map(lambda _: server.init_db(), range(6)))
+        self.assertEqual(len(self.c.get("/api/petshops", headers=self.admin).json["petshops"]), 1)
+
+    @unittest.skipIf(server.DATABASE_URL, "migração só existe no SQLite")
     def test_banco_antigo_e_migrado(self):
         loja = self.c.get("/api/public/config").json["petshop_id"]
-        with sqlite3.connect(server.DB_PATH) as conn:
+        with server.get_db() as conn:
             conn.execute("DROP INDEX idx_agenda_dia")
             conn.execute("ALTER TABLE appointments DROP COLUMN duracao")
             conn.execute("ALTER TABLE appointments DROP COLUMN request_id")

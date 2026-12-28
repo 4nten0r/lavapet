@@ -169,14 +169,32 @@ Atualiza status ou remove um agendamento existente.
 - Agendamentos manuais e alterações de status são enviados para o backend.
 - `localStorage` ainda pode conter dados de compatibilidade da interface antiga, mas não é usado para validar autenticação, senha ou autorização de tenant.
 
-## Produção
-- Troque `JWT_SECRET`, `ADMIN_PASSWORD` e `APP_PORT` no ambiente de produção.
-- Front em outro domínio: informe-o em `CORS_ORIGINS` e aponte `LAVAPET_SAAS_URL` para o backend. Sem backend, o portal não confirma reservas.
-- Atrás de proxy reverso, defina `TRUST_PROXY=1`; sem isso, todos os clientes dividem o mesmo limite de reservas. Não defina sem proxy, pois o visitante poderia falsificar o IP.
-- Use HTTPS. `python server.py` já sobe com Waitress; `APP_DEBUG=1` liga o depurador só nesta máquina.
-- Faça backup de `saas.db` ou migre para PostgreSQL antes de operar em escala.
+## Produção na Vercel
+O `server.py` roda como função Python em São Paulo (`gru1`) e entrega páginas e API no mesmo domínio.
+Os dados ficam em Postgres, porque o disco da Vercel é temporário. Sem `DATABASE_URL`, o servidor não sobe lá.
+
+1. **Plano:** o Hobby é só para uso pessoal ou não comercial. Para operar com lojas, use o Pro.
+2. **Banco:** na Vercel, Storage/Marketplace > Neon, região **São Paulo** (não dá para trocar depois).
+   Conecte ao projeto e marque *Preview* em "Create database branch for deployment", para que os testes não usem
+   os dados reais. A integração cria `DATABASE_URL` sozinha.
+3. **Variáveis** (Settings > Environment Variables): `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` e
+   `DEFAULT_PETSHOP_NAME`. Use um `JWT_SECRET` diferente em Preview. `TRUST_PROXY` não é necessária.
+4. **Prévia:** faça um novo deploy do branch e teste o login, uma reserva e a agenda.
+5. **Produção:** junte o branch na `main`. As tabelas e o primeiro acesso são criados na primeira visita.
+6. Entre em `/admin`, abra **Config**, revise e salve. Só então o link da loja abre para clientes.
+
+Reservas de um `saas.db` antigo não vão sozinhas para o Postgres. Confira também a janela de recuperação do plano
+do Neon: ela é o seu backup.
+
+## Produção em servidor próprio
+- `python server.py` já sobe com Waitress; coloque HTTPS na frente e defina `TRUST_PROXY=1`. Não defina sem proxy, pois o visitante poderia falsificar o IP.
+- Sem `DATABASE_URL`, os dados ficam em `saas.db`: faça backup desse arquivo.
+- Front em outro domínio: informe-o em `CORS_ORIGINS` e aponte `LAVAPET_SAAS_URL` para o backend.
+- `APP_DEBUG=1` liga o depurador só nesta máquina.
 
 ## Testes
 ```bash
 python -m unittest discover -s tests
+# Em Postgres (o banco é apagado; o nome precisa terminar em _teste):
+TEST_DATABASE_URL=postgresql://usuario@localhost/lavapet_teste python -m unittest discover -s tests
 ```

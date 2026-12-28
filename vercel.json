@@ -1,12 +1,10 @@
 {
-  "routes": [
-    { "src": "/admin", "dest": "/admin.html" },
-    { "src": "/gestor", "dest": "/admin.html" },
-    { "src": "/agendar", "dest": "/preview.html" },
-    { "src": "/sobre", "dest": "/landing.html" },
-    { "src": "/privacidade", "dest": "/privacidade.html" },
-    { "src": "/", "dest": "/preview.html" },
-    { "handle": "filesystem" },
-    { "src": "/[A-Za-z0-9-]+", "dest": "/preview.html" }
-  ]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "regions": ["gru1"],
+  "functions": {
+    "server.py": {
+      "excludeFiles": "{tests/**,apps-script/**,*.md,*.docx}"
+    }
+  }
 }

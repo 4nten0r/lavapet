@@ -18,12 +18,15 @@ from zoneinfo import ZoneInfo
 import bcrypt
 import jwt
 from dotenv import load_dotenv
-from flask import Flask, jsonify, redirect, request, send_from_directory
+from flask import Flask, g, has_request_context, jsonify, redirect, request, send_from_directory
 
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("DB_PATH") or BASE_DIR / "saas.db")
+# Com DATABASE_URL usa Postgres (produção); sem ela, o arquivo SQLite (uso local).
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+NA_VERCEL = bool(os.getenv("VERCEL"))
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 APP_PORT = int(os.getenv("APP_PORT", "5000"))
@@ -71,10 +74,14 @@ if len(JWT_SECRET) < 32 or JWT_SECRET.startswith("troque-por"):
         "e grave no arquivo .env."
     )
 
+if NA_VERCEL and not DATABASE_URL:
+    sys.exit("DATABASE_URL ausente. Na Vercel o disco é temporário: sem Postgres as reservas seriam perdidas.")
+
 app = Flask(__name__, static_folder=None)
 
-if os.getenv("TRUST_PROXY") == "1":
-    # Atrás de um proxy reverso: usa o IP real do visitante no limite de login.
+if NA_VERCEL or os.getenv("TRUST_PROXY") == "1":
+    # Atrás de um proxy reverso: usa o IP real do visitante nos limites.
+    # A Vercel sobrescreve X-Forwarded-For, então o visitante não consegue forjá-lo.
     from werkzeug.middleware.proxy_fix import ProxyFix
 
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
@@ -85,10 +92,70 @@ if CORS_ORIGINS:
     CORS(app, resources={r"/api/*": {"origins": CORS_ORIGINS}})
 
 
+class ConexaoPostgres:
+    """Dá ao Postgres a mesma interface usada com o sqlite3 neste arquivo."""
+
+    def __init__(self):
+        # prepare_threshold=None: o pooler (PgBouncer) troca de conexão a cada transação.
+        self._conn = psycopg.connect(
+            DATABASE_URL, row_factory=dict_row, prepare_threshold=None, connect_timeout=10
+        )
+
+    def execute(self, sql, params=()):
+        return self._conn.execute(sql.replace("?", "%s"), params)
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        # Durante uma requisição a conexão é reaproveitada; encerrar() a fecha no fim.
+        if has_request_context() and g.get("conexao_pg") is self:
+            self._conn.rollback()
+        else:
+            self._conn.close()
+
+    def encerrar(self):
+        self._conn.close()
+
+
+if DATABASE_URL:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    ERROS_INTEGRIDADE = (psycopg.IntegrityError,)
+else:
+    ERROS_INTEGRIDADE = (sqlite3.IntegrityError,)
+
+
 def get_db():
+    if DATABASE_URL:
+        if not has_request_context():
+            return ConexaoPostgres()
+        if "conexao_pg" not in g:
+            g.conexao_pg = ConexaoPostgres()
+        return g.conexao_pg
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+@app.teardown_appcontext
+def _encerrar_conexao(_exc):
+    conn = g.pop("conexao_pg", None)
+    if conn:
+        conn.encerrar()
+
+
+def travar(conn, assunto):
+    """Faz as gravações do mesmo assunto (uma loja) andarem em fila até o commit ou close."""
+    if DATABASE_URL:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", (assunto,))
+    else:
+        conn.execute("BEGIN IMMEDIATE")
+
+
+class ConfiguracaoInvalida(RuntimeError):
+    pass
 
 
 def corpo_json():
@@ -99,7 +166,9 @@ def corpo_json():
 def texto(valor, limite=120):
     if valor is None or isinstance(valor, (dict, list, bool)):
         return ""
-    return str(valor).strip()[:limite]
+    # O Postgres recusa NUL e surrogates soltos, que um JSON malicioso pode trazer.
+    limpo = str(valor).replace("\x00", "").encode("utf-8", "ignore").decode()
+    return limpo.strip()[:limite]
 
 
 def senha_confere(senha, password_hash):
@@ -341,7 +410,7 @@ def conferir_limites_portal(conn, petshop_id, telefone):
 
     agora, chave = time.time(), chave_visitante(petshop_id)
     conn.execute("DELETE FROM reservas_recentes WHERE quando < ?", (agora - 3600,))
-    recentes = conn.execute("SELECT COUNT(*) FROM reservas_recentes WHERE chave = ?", (chave,)).fetchone()[0]
+    recentes = conn.execute("SELECT COUNT(*) AS n FROM reservas_recentes WHERE chave = ?", (chave,)).fetchone()["n"]
     if recentes >= RESERVAS_POR_IP_HORA:
         raise LimiteExcedido("Muitas reservas seguidas nesta conexão. Tente mais tarde ou fale com a loja.")
     conn.execute("INSERT INTO reservas_recentes (chave, quando) VALUES (?, ?)", (chave, agora))
@@ -414,7 +483,7 @@ def criar_agendamento(petshop_id, dados, origem, portal=False):
     request_id = texto(dados.get("request_id"), 64) or None
     conn = get_db()
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        travar(conn, petshop_id)
         if request_id:
             # Reenvio da mesma tentativa (ex.: resposta perdida na rede) devolve a reserva já feita.
             existente = conn.execute(
@@ -483,6 +552,7 @@ def horarios_indisponiveis(petshop_id, portal):
 
 def init_db():
     conn = get_db()
+    travar(conn, "init_db")  # várias instâncias podem subir ao mesmo tempo
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS petshops (
@@ -530,7 +600,9 @@ def init_db():
             tutor TEXT NOT NULL,
             telefone TEXT,
             servico TEXT,
-            preco REAL,
+            preco DOUBLE PRECISION,
+            duracao INTEGER,
+            request_id TEXT,
             status TEXT,
             origem TEXT,
             codigo TEXT,
@@ -540,18 +612,19 @@ def init_db():
         """
     )
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS login_falhas (chave TEXT NOT NULL, quando REAL NOT NULL)"
+        "CREATE TABLE IF NOT EXISTS login_falhas (chave TEXT NOT NULL, quando DOUBLE PRECISION NOT NULL)"
     )
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS reservas_recentes (chave TEXT NOT NULL, quando REAL NOT NULL)"
+        "CREATE TABLE IF NOT EXISTS reservas_recentes (chave TEXT NOT NULL, quando DOUBLE PRECISION NOT NULL)"
     )
-    colunas = {row["name"] for row in conn.execute("PRAGMA table_info(appointments)")}
-    if "duracao" not in colunas:
-        conn.execute("ALTER TABLE appointments ADD COLUMN duracao INTEGER")
-    if "request_id" not in colunas:
-        conn.execute("ALTER TABLE appointments ADD COLUMN request_id TEXT")
+    if not DATABASE_URL:
+        # Bancos SQLite criados por versões antigas.
+        colunas = {row["name"] for row in conn.execute("PRAGMA table_info(appointments)")}
+        if "duracao" not in colunas:
+            conn.execute("ALTER TABLE appointments ADD COLUMN duracao INTEGER")
+        if "request_id" not in colunas:
+            conn.execute("ALTER TABLE appointments ADD COLUMN request_id TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_agenda_dia ON appointments (petshop_id, data)")
-    conn.commit()
 
     petshop_row = conn.execute("SELECT id FROM petshops ORDER BY created_at ASC LIMIT 1").fetchone()
     if not petshop_row:
@@ -576,9 +649,10 @@ def init_db():
     if not user_row and (DEFAULT_ADMIN_EMAIL or not admins):
         erro = validar_senha_nova(DEFAULT_ADMIN_PASSWORD)
         if not DEFAULT_ADMIN_EMAIL or erro or DEFAULT_ADMIN_PASSWORD in SENHAS_INSEGURAS:
-            conn.commit()
             conn.close()
-            sys.exit("Defina ADMIN_EMAIL e uma ADMIN_PASSWORD própria (8+ caracteres) no .env para criar o primeiro acesso.")
+            raise ConfiguracaoInvalida(
+                "Defina ADMIN_EMAIL e uma ADMIN_PASSWORD própria (8+ caracteres) para criar o primeiro acesso."
+            )
         password_hash = bcrypt.hashpw(DEFAULT_ADMIN_PASSWORD.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         conn.execute(
             """
@@ -678,8 +752,8 @@ def login():
         conn.execute("DELETE FROM login_falhas WHERE quando < ?", (agora - LOGIN_JANELA_SEGUNDOS,))
         # Conta a tentativa antes de conferir a senha, para que chamadas simultâneas não furem o limite.
         conn.execute("INSERT INTO login_falhas (chave, quando) VALUES (?, ?)", (chave, agora))
-        tentativas = conn.execute("SELECT COUNT(*) FROM login_falhas WHERE chave = ?", (chave,)).fetchone()[0]
         conn.commit()
+        tentativas = conn.execute("SELECT COUNT(*) AS n FROM login_falhas WHERE chave = ?", (chave,)).fetchone()["n"]
         if tentativas > LOGIN_MAX_FALHAS:
             return jsonify({"error": "Muitas tentativas. Aguarde 15 minutos e tente de novo."}), 429
         user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
@@ -808,7 +882,7 @@ def petshops():
         conn.commit()
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    except sqlite3.IntegrityError:
+    except ERROS_INTEGRIDADE:
         return jsonify({"error": f"O endereço '{slug}' já está em uso. Escolha outro."}), 409
     finally:
         conn.close()
@@ -829,7 +903,7 @@ def petshop_by_id(petshop_id):
         conn.commit()
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    except sqlite3.IntegrityError:
+    except ERROS_INTEGRIDADE:
         return jsonify({"error": f"O endereço '{slug}' já está em uso. Escolha outro."}), 409
     finally:
         conn.close()
@@ -941,7 +1015,7 @@ def config_endpoint():
             novo = normalizar_config(config, estrito=True)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        conn.execute("BEGIN IMMEDIATE")
+        travar(conn, petshop_id)
         novo["configurado"] = True  # a primeira gravação abre o portal da loja
         # Os bloqueios têm endpoint próprio; uma tela desatualizada não pode apagá-los.
         novo["bloqueios"] = carregar_config(conn, petshop_id)["bloqueios"]
@@ -967,7 +1041,7 @@ def bloqueios_endpoint():
         return jsonify({"error": str(exc)}), 400
     conn = get_db()
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        travar(conn, petshop_id)
         cfg = carregar_config(conn, petshop_id)
         datas = set(cfg["bloqueios"]["datas"])
         datas.discard(dia) if data.get("bloqueado") is False else datas.add(dia)
@@ -1076,7 +1150,7 @@ def appointment_by_id(appointment_id):
         if "hora" in mudancas:
             mudancas["hora"] = normalizar_hora(mudancas["hora"])
 
-        conn.execute("BEGIN IMMEDIATE")
+        travar(conn, existing["petshop_id"])
         existing = conn.execute("SELECT * FROM appointments WHERE id = ?", (appointment_id,)).fetchone()
         if not existing:
             return jsonify({"error": "Agendamento não encontrado."}), 404
@@ -1210,7 +1284,10 @@ def _serve_static(filename):
 
 
 if __name__ == "__main__":
-    init_db()
+    try:
+        init_db()
+    except ConfiguracaoInvalida as exc:
+        sys.exit(str(exc))
     if os.getenv("APP_DEBUG") == "1":
         # O depurador executa código: só pode escutar nesta máquina.
         app.run(host="127.0.0.1", port=APP_PORT, debug=True)
