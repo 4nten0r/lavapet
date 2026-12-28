@@ -178,6 +178,38 @@ class Agenda(Base):
         self.assertEqual((a.status_code, b.status_code), (201, 201))
         self.assertEqual(a.json["appointment"]["id"], b.json["appointment"]["id"])
 
+    def test_limite_por_telefone(self):
+        self.configurar(capacidade=50)
+        fones = ["(11) 90000-0000", "11900000000", "+55 11 90000-0000", "11 90000 0000", "5511900000000"]
+        ids = [self.reservar(telefone=f).json["appointment"]["id"] for f in fones]
+        r = self.reservar()
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("WhatsApp", r.json["error"])
+        self.assertEqual(self.reservar(telefone="(11) 90000-0001").status_code, 201)
+        self.c.put(f"/api/appointments/{ids[0]}", headers=self.admin, json={"status": "Cancelado"})
+        self.assertEqual(self.reservar().status_code, 201)
+
+    def test_limite_por_conexao(self):
+        self.configurar(capacidade=50)
+        def tentar(i, ip="10.0.0.1", **campos):
+            return self.c.post("/api/public/appointments", environ_overrides={"REMOTE_ADDR": ip}, json={
+                "pet": "P", "tutor": "T", "telefone": f"119{i:08d}", "servico": "Banho",
+                "data": self.dia, "hora": "09:00", **campos}).status_code
+        self.assertEqual(tentar(99, hora="03:00"), 400)  # recusada não conta
+        self.assertEqual([tentar(i, request_id=f"r{i}") for i in range(11)], [201] * 10 + [429])
+        self.assertEqual(tentar(0, request_id="r0"), 201)  # reenvio devolve a mesma reserva
+        self.assertEqual(tentar(20, ip="10.0.0.2"), 201)
+        # IPv6: trocar de endereço dentro do mesmo /64 não escapa do limite
+        self.assertEqual([tentar(30 + i, ip=f"2001:db8::{i + 1:x}") for i in range(11)], [201] * 10 + [429])
+        balcao = {"pet": "B", "tutor": "T", "servico": "Banho", "data": self.dia, "hora": "09:00"}
+        self.assertEqual(self.c.post("/api/appointments", headers=self.admin, json=balcao,
+                                     environ_overrides={"REMOTE_ADDR": "10.0.0.1"}).status_code, 201)
+        with sqlite3.connect(server.DB_PATH) as conn:
+            self.assertNotIn("10.0.0.1", str(conn.execute("SELECT * FROM reservas_recentes").fetchall()))
+            conn.execute("UPDATE reservas_recentes SET quando = quando - 3601")
+        conn.close()
+        self.assertEqual(tentar(50), 201)  # libera depois de uma hora
+
     def test_balcao_respeita_vaga_mas_permite_encaixe(self):
         self.reservar()
         base = {"pet": "B", "tutor": "T", "servico": "Banho", "data": self.dia}

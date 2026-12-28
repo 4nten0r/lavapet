@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import ipaddress
 import json
 import math
 import os
@@ -36,6 +39,9 @@ DURACAO_PADRAO = 60
 DIAS_MAX_ANTECEDENCIA = 365
 LOGIN_MAX_FALHAS = 8
 LOGIN_JANELA_SEGUNDOS = 15 * 60
+# Freio a reservas falsas no portal. O balcão não tem limite.
+RESERVAS_POR_IP_HORA = int(os.getenv("RESERVAS_POR_IP_HORA", "10"))
+RESERVAS_ABERTAS_POR_TELEFONE = int(os.getenv("RESERVAS_ABERTAS_POR_TELEFONE", "5"))
 
 # Únicos arquivos que o servidor entrega. Nunca servir a pasta inteira:
 # nela ficam o banco, o .env e o código do backend.
@@ -286,6 +292,43 @@ class Conflito(Exception):
     pass
 
 
+class LimiteExcedido(Exception):
+    pass
+
+
+def telefone_normalizado(valor):
+    digitos = re.sub(r"\D", "", valor or "")
+    return digitos[2:] if len(digitos) > 11 and digitos.startswith("55") else digitos
+
+
+def chave_visitante():
+    """Identifica a conexão sem guardar o IP: só um hash com a chave do servidor."""
+    ip = ipaddress.ip_address(request.remote_addr)
+    if ip.version == 6:
+        # Cada cliente IPv6 recebe um bloco /64 inteiro e poderia trocar de endereço à vontade.
+        ip = ip.ipv4_mapped or ipaddress.ip_network((ip, 64), strict=False).network_address
+    return hmac.new(JWT_SECRET.encode(), f"reserva|{ip}".encode(), hashlib.sha256).hexdigest()
+
+
+def conferir_limites_portal(conn, petshop_id, telefone):
+    """Roda dentro da trava de escrita de criar_agendamento."""
+    abertas = conn.execute(
+        "SELECT telefone FROM appointments WHERE petshop_id = ? AND origem = 'Site' AND data >= ?"
+        " AND (status IS NULL OR status = 'Confirmado')",
+        (petshop_id, datetime.now(APP_TIMEZONE).date().isoformat()),
+    ).fetchall()
+    alvo = telefone_normalizado(telefone)
+    if sum(telefone_normalizado(r["telefone"]) == alvo for r in abertas) >= RESERVAS_ABERTAS_POR_TELEFONE:
+        raise LimiteExcedido("Este WhatsApp já atingiu o limite de reservas em aberto. Fale com a loja para agendar mais.")
+
+    agora, chave = time.time(), chave_visitante()
+    conn.execute("DELETE FROM reservas_recentes WHERE quando < ?", (agora - 3600,))
+    recentes = conn.execute("SELECT COUNT(*) FROM reservas_recentes WHERE chave = ?", (chave,)).fetchone()[0]
+    if recentes >= RESERVAS_POR_IP_HORA:
+        raise LimiteExcedido("Muitas reservas seguidas nesta conexão. Tente mais tarde ou fale com a loja.")
+    conn.execute("INSERT INTO reservas_recentes (chave, quando) VALUES (?, ?)", (chave, agora))
+
+
 def minutos(hora):
     h, m = hora.split(":")
     return int(h) * 60 + int(m)
@@ -370,6 +413,8 @@ def criar_agendamento(petshop_id, dados, origem, portal=False):
         intervalos = ocupacao_do_dia(conn, cfg, petshop_id, dados["data"])
         if not tem_vaga(intervalos, dados["hora"], servico["duracao"], cfg["capacidade"]):
             raise Conflito
+        if portal:
+            conferir_limites_portal(conn, petshop_id, dados["telefone"])
         novo = {
             "id": str(uuid.uuid4()),
             "petshop_id": petshop_id,
@@ -478,6 +523,9 @@ def init_db():
     )
     conn.execute(
         "CREATE TABLE IF NOT EXISTS login_falhas (chave TEXT NOT NULL, quando REAL NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS reservas_recentes (chave TEXT NOT NULL, quando REAL NOT NULL)"
     )
     colunas = {row["name"] for row in conn.execute("PRAGMA table_info(appointments)")}
     if "duracao" not in colunas:
@@ -940,6 +988,8 @@ def responder_criacao(petshop_id, data, origem, portal=False):
         return jsonify({"error": str(exc)}), 400
     except Conflito:
         return jsonify({"error": "Horário já reservado. Escolha outro."}), 409
+    except LimiteExcedido as exc:
+        return jsonify({"error": str(exc)}), 429
     campos = ("id", "petshop_id", "codigo", "pet", "servico", "preco", "duracao", "data", "hora", "status", "origem")
     return jsonify({"ok": True, "appointment": {k: novo[k] for k in campos}}), 201
 

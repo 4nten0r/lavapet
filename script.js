@@ -918,7 +918,8 @@ async function reservarNoServidor(data) {
 
   definirStatusLampada('erro');
   const recusado = res && (res.status === 400 || res.status === 409) && payload && payload.error;
-  alert(recusado ? payload.error : naoConfirmado);
+  const limite = res && res.status === 429 && payload && payload.error;
+  alert(recusado || limite ? payload.error : naoConfirmado);
   if (recusado) {
     horarioSelecionado = "";
     gerarHorarios();

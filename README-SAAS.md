@@ -149,6 +149,7 @@ Atualiza status ou remove um agendamento existente.
 - `funcionario` opera a agenda, mas não altera configuração, folgas nem vê usuários.
 - Portal e balcão usam a mesma regra de vaga: duração do serviço e atendimentos simultâneos (**Config**).
 - O balcão pode agendar em dia fechado ou fora da grade (encaixe), mas nunca acima da capacidade.
+- O portal aceita até 10 reservas por hora por conexão e 5 em aberto por WhatsApp (429 acima disso). Ajuste em `RESERVAS_POR_IP_HORA` e `RESERVAS_ABERTAS_POR_TELEFONE`. O balcão não tem esse limite.
 - Após 8 tentativas de login com falha em 15 minutos, o acesso daquele e-mail e IP é pausado.
 - A seleção de petshop fica centralizada no backend, não no navegador.
 
@@ -162,7 +163,7 @@ Atualiza status ou remove um agendamento existente.
 ## Produção
 - Troque `JWT_SECRET`, `ADMIN_PASSWORD` e `APP_PORT` no ambiente de produção.
 - Front em outro domínio: informe-o em `CORS_ORIGINS` e aponte `LAVAPET_SAAS_URL` para o backend. Sem backend, o portal não confirma reservas.
-- Atrás de proxy reverso, defina `TRUST_PROXY=1`.
+- Atrás de proxy reverso, defina `TRUST_PROXY=1`; sem isso, todos os clientes dividem o mesmo limite de reservas. Não defina sem proxy, pois o visitante poderia falsificar o IP.
 - Use HTTPS. `python server.py` já sobe com Waitress; `APP_DEBUG=1` liga o depurador só nesta máquina.
 - Faça backup de `saas.db` ou migre para PostgreSQL antes de operar em escala.
 
