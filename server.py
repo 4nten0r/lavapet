@@ -1,47 +1,421 @@
 import json
+import math
 import os
+import re
 import sqlite3
+import sys
+import threading
+import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import bcrypt
 import jwt
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_from_directory
 
-try:
-    from flask_cors import CORS
-except ImportError:
-    CORS = None
-
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "saas.db"
-JWT_SECRET = os.getenv("JWT_SECRET", "change_me_super_secret")
+DB_PATH = Path(os.getenv("DB_PATH") or BASE_DIR / "saas.db")
+JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 APP_PORT = int(os.getenv("APP_PORT", "5000"))
-DEFAULT_ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@lavapet.com")
-DEFAULT_ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "123456")
+APP_TIMEZONE = ZoneInfo(os.getenv("APP_TIMEZONE", "America/Sao_Paulo"))
+DEFAULT_ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").strip().lower()
+DEFAULT_ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 DEFAULT_PETSHOP_NAME = os.getenv("DEFAULT_PETSHOP_NAME", "Lavapet Demo")
+# Origens extras autorizadas a chamar a API, separadas por vírgula. Vazio = só a mesma origem.
+CORS_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 
-app = Flask(__name__, static_folder=".", static_url_path="")
-if CORS:
-    CORS(app, resources={r"/api/*": {"origins": "*"}})
-else:
-    @app.after_request
-    def _cors_fallback(resp):
-        resp.headers.setdefault("Access-Control-Allow-Origin", "*")
-        resp.headers.setdefault("Access-Control-Allow-Headers", "Content-Type, Authorization")
-        resp.headers.setdefault("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        return resp
+SENHAS_INSEGURAS = {"123456", "troque-por-uma-senha-forte"}
+STATUS_VALIDOS = {"Confirmado", "Em Atendimento", "Concluído", "Cancelado"}
+DURACAO_PADRAO = 60
+DIAS_MAX_ANTECEDENCIA = 365
+LOGIN_MAX_FALHAS = 8
+LOGIN_JANELA_SEGUNDOS = 15 * 60
+
+# Únicos arquivos que o servidor entrega. Nunca servir a pasta inteira:
+# nela ficam o banco, o .env e o código do backend.
+ARQUIVOS_PUBLICOS = {
+    "preview.html", "admin.html", "landing.html", "privacidade.html",
+    "script.js", "admin.js", "config.js", "api-config.js", "orbit.css",
+}
+PAGINAS = {
+    "agendar": "preview.html",
+    "admin": "admin.html",
+    "gestor": "admin.html",
+    "sobre": "landing.html",
+    "privacidade": "privacidade.html",
+}
+
+if len(JWT_SECRET) < 32 or JWT_SECRET.startswith("troque-por"):
+    sys.exit(
+        "JWT_SECRET ausente ou inseguro. Gere um com:\n"
+        '  python -c "import secrets; print(secrets.token_urlsafe(48))"\n'
+        "e grave no arquivo .env."
+    )
+
+app = Flask(__name__, static_folder=None)
+
+if os.getenv("TRUST_PROXY") == "1":
+    # Atrás de um proxy reverso: usa o IP real do visitante no limite de login.
+    from werkzeug.middleware.proxy_fix import ProxyFix
+
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+
+if CORS_ORIGINS:
+    from flask_cors import CORS
+
+    CORS(app, resources={r"/api/*": {"origins": CORS_ORIGINS}})
 
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def corpo_json():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def texto(valor, limite=120):
+    if valor is None or isinstance(valor, (dict, list, bool)):
+        return ""
+    return str(valor).strip()[:limite]
+
+
+def senha_confere(senha, password_hash):
+    try:
+        return bcrypt.checkpw(str(senha).encode("utf-8"), password_hash.encode("utf-8"))
+    except ValueError:  # bcrypt recusa senhas acima de 72 bytes
+        return False
+
+
+def validar_senha_nova(senha):
+    if not isinstance(senha, str) or len(senha) < 8:
+        return "A senha precisa ter pelo menos 8 caracteres."
+    if len(senha.encode("utf-8")) > 72:
+        return "A senha pode ter no máximo 72 bytes."
+    return None
+
+
+def pode_administrar(user):
+    return user["role"] in ("super_admin", "admin_petshop")
+
+
+# =====================================================
+# CONFIGURAÇÃO DA LOJA
+# =====================================================
+
+CONFIG_PADRAO = {
+    "configurado": False,
+    "nome": "Lava Pet",
+    "slogan": "Estética e Conforto Animal",
+    "whatsapp": "",
+    "corPrimaria": "#84364c",
+    "horarios": ["08:00", "09:00", "10:00", "11:00", "13:00", "14:00", "15:00", "16:00", "17:00"],
+    "diasFechados": [0],
+    "capacidade": 1,
+    "pix": {"chave": "", "nome": "", "sinal": 30},
+    "servicos": [
+        {"nome": "Banho", "descricao": "Banho hidratante com shampoo neutro", "preco": 50, "duracao": 60},
+        {"nome": "Tosa", "descricao": "Tosa higiênica ou geral", "preco": 60, "duracao": 60},
+        {"nome": "Banho e Tosa", "descricao": "Combo completo com perfume", "preco": 90, "duracao": 90},
+    ],
+    "templates": {
+        "confirmacao": "Olá {tutor}! Agendamento confirmado: {pet} - {servico} em {data} às {hora}. Código {codigo}. {empresa}",
+        "lembrete": "Olá {tutor}! Lembrete: {pet} tem {servico} amanhã às {hora}. {empresa}",
+    },
+    "bloqueios": {"datas": []},
+}
+
+
+def normalizar_hora(valor):
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", texto(valor))
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        raise ValueError("Horário inválido. Use HH:MM.")
+    return f"{int(m[1]):02d}:{m[2]}"
+
+
+def normalizar_data(valor):
+    valor = texto(valor)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", valor):
+        raise ValueError("Data inválida. Use AAAA-MM-DD.")
+    try:
+        date.fromisoformat(valor)
+    except ValueError:
+        raise ValueError("Data inválida. Use AAAA-MM-DD.") from None
+    return valor
+
+
+def numero(valor, minimo, maximo, erro):
+    try:
+        n = float(valor)
+    except (TypeError, ValueError):
+        raise ValueError(erro) from None
+    if isinstance(valor, bool) or not math.isfinite(n) or not minimo <= n <= maximo:
+        raise ValueError(erro)
+    return int(n) if n.is_integer() else n
+
+
+def _lista(valor, erro):
+    if not isinstance(valor, list) or not valor:
+        raise ValueError(erro)
+    return valor
+
+
+def _objeto(valor, erro):
+    if not isinstance(valor, dict):
+        raise ValueError(erro)
+    return valor
+
+
+def _cor(valor):
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", texto(valor)):
+        raise ValueError("Cor inválida.")
+    return texto(valor)
+
+
+def _servicos(valor):
+    servicos, nomes = [], set()
+    for item in _lista(valor, "Cadastre pelo menos um serviço."):
+        item = _objeto(item, "Serviço inválido.")
+        nome = texto(item.get("nome"))
+        if not nome:
+            raise ValueError("Todo serviço precisa de nome.")
+        if nome in nomes:
+            raise ValueError(f"Serviço repetido: {nome}.")
+        nomes.add(nome)
+        servicos.append({
+            "nome": nome,
+            "descricao": texto(item.get("descricao"), 300),
+            "preco": numero(item.get("preco"), 0, 100000, f"Preço inválido em {nome}."),
+            "duracao": int(numero(item.get("duracao") or DURACAO_PADRAO, 5, 720,
+                                  f"Duração inválida em {nome} (5 a 720 min).")),
+        })
+    return servicos
+
+
+def _pix(valor):
+    valor = _objeto(valor, "Pix inválido.")
+    return {
+        "chave": texto(valor.get("chave"), 140),
+        "nome": texto(valor.get("nome")),
+        "sinal": numero(valor.get("sinal", 30), 0, 100, "Sinal do Pix deve ficar entre 0 e 100%."),
+    }
+
+
+def _templates(valor):
+    valor = _objeto(valor, "Modelos de mensagem inválidos.")
+    return {k: texto(valor.get(k), 1000) or padrao for k, padrao in CONFIG_PADRAO["templates"].items()}
+
+
+def _bloqueios(valor):
+    datas = _objeto(valor, "Bloqueios inválidos.").get("datas", [])
+    if not isinstance(datas, list):
+        raise ValueError("Bloqueios inválidos.")
+    return {"datas": sorted({normalizar_data(d) for d in datas})}
+
+
+CAMPOS_CONFIG = {
+    "configurado": bool,
+    "nome": lambda v: texto(v) or CONFIG_PADRAO["nome"],
+    "slogan": lambda v: texto(v, 200),
+    "whatsapp": lambda v: texto(v, 30),
+    "corPrimaria": _cor,
+    "horarios": lambda v: sorted({normalizar_hora(h) for h in _lista(v, "Informe pelo menos um horário.")}),
+    "diasFechados": lambda v: sorted({int(numero(d, 0, 6, "Dia da semana inválido.")) for d in v}),
+    "capacidade": lambda v: int(numero(v, 1, 50, "Atendimentos simultâneos deve ficar entre 1 e 50.")),
+    "pix": _pix,
+    "servicos": _servicos,
+    "templates": _templates,
+    "bloqueios": _bloqueios,
+}
+
+
+def normalizar_config(bruta, nome_loja=None, estrito=False):
+    """Completa e valida a configuração.
+
+    estrito=True (gravação) recusa valor inválido; na leitura, o campo
+    inválido vindo de versões antigas cai no padrão.
+    """
+    cfg = json.loads(json.dumps(CONFIG_PADRAO))
+    if nome_loja:
+        cfg["nome"] = nome_loja
+    for campo, validar in CAMPOS_CONFIG.items():
+        if campo not in bruta:
+            continue
+        try:
+            cfg[campo] = validar(bruta[campo])
+        except (TypeError, ValueError) as exc:
+            if estrito:
+                raise ValueError(str(exc)) from None
+    return cfg
+
+
+def carregar_config(conn, petshop_id):
+    row = conn.execute(
+        "SELECT p.name, s.config_json FROM petshops p LEFT JOIN petshop_settings s ON s.petshop_id = p.id WHERE p.id = ?",
+        (petshop_id,),
+    ).fetchone()
+    try:
+        bruta = json.loads(row["config_json"]) if row and row["config_json"] else {}
+    except ValueError:
+        bruta = {}
+    return normalizar_config(bruta if isinstance(bruta, dict) else {}, row["name"] if row else None)
+
+
+def gravar_config(conn, petshop_id, cfg):
+    conn.execute(
+        """INSERT INTO petshop_settings (id, petshop_id, config_json, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(petshop_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at""",
+        (str(uuid.uuid4()), petshop_id, json.dumps(cfg, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+    )
+
+
+# =====================================================
+# REGRAS DA AGENDA (portal e painel usam as mesmas)
+# =====================================================
+
+class Conflito(Exception):
+    pass
+
+
+def minutos(hora):
+    h, m = hora.split(":")
+    return int(h) * 60 + int(m)
+
+
+def achar_servico(cfg, nome):
+    return next((s for s in cfg["servicos"] if s["nome"] == nome), None)
+
+
+def ocupacao_do_dia(conn, cfg, petshop_id, dia, ignorar_id=None):
+    """Intervalos (início, fim) em minutos dos atendimentos ativos do dia."""
+    rows = conn.execute(
+        "SELECT id, hora, servico, duracao FROM appointments"
+        " WHERE petshop_id = ? AND data = ? AND (status IS NULL OR status != 'Cancelado')",
+        (petshop_id, dia),
+    ).fetchall()
+    intervalos = []
+    for row in rows:
+        if row["id"] == ignorar_id:
+            continue
+        try:
+            inicio = minutos(normalizar_hora(row["hora"]))
+        except ValueError:
+            continue
+        # Registros antigos não têm duração gravada: usa a do serviço.
+        servico = achar_servico(cfg, row["servico"])
+        duracao = row["duracao"] or (servico["duracao"] if servico else DURACAO_PADRAO)
+        intervalos.append((inicio, inicio + duracao))
+    return intervalos
+
+
+def tem_vaga(intervalos, hora, duracao, capacidade):
+    inicio = minutos(hora)
+    fim = inicio + duracao
+    # O pico de atendimentos simultâneos só muda no início de algum deles.
+    pontos = [inicio] + [i for i, _ in intervalos if inicio < i < fim]
+    return all(sum(i <= p < f for i, f in intervalos) < capacidade for p in pontos)
+
+
+def motivo_dia_fechado(cfg, dia):
+    # Python: segunda=0; configuração (JavaScript): domingo=0.
+    if (date.fromisoformat(dia).weekday() + 1) % 7 in cfg["diasFechados"] or dia in cfg["bloqueios"]["datas"]:
+        return "A loja não atende nesta data. Escolha outro dia."
+    return None
+
+
+def ja_passou(dia, hora):
+    return f"{dia} {hora}" <= datetime.now(APP_TIMEZONE).strftime("%Y-%m-%d %H:%M")
+
+
+def validar_regras_portal(cfg, dia, hora):
+    if ja_passou(dia, hora):
+        raise ValueError("Este horário já passou. Escolha outro.")
+    if date.fromisoformat(dia) > datetime.now(APP_TIMEZONE).date() + timedelta(days=DIAS_MAX_ANTECEDENCIA):
+        raise ValueError("Data muito distante. Escolha outra.")
+    if motivo_dia_fechado(cfg, dia):
+        raise ValueError(motivo_dia_fechado(cfg, dia))
+    if hora not in cfg["horarios"]:
+        raise ValueError("A loja não atende neste horário.")
+
+
+def criar_agendamento(petshop_id, dados, origem, portal=False):
+    """Valida e grava dentro de uma trava de escrita, para não haver reserva dupla."""
+    dados = {**dados, "data": normalizar_data(dados["data"]), "hora": normalizar_hora(dados["hora"])}
+    request_id = texto(dados.get("request_id"), 64) or None
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if request_id:
+            # Reenvio da mesma tentativa (ex.: resposta perdida na rede) devolve a reserva já feita.
+            existente = conn.execute(
+                "SELECT * FROM appointments WHERE petshop_id = ? AND request_id = ?", (petshop_id, request_id)
+            ).fetchone()
+            if existente:
+                return dict(existente)
+        cfg = carregar_config(conn, petshop_id)
+        servico = achar_servico(cfg, dados["servico"])
+        if not servico:
+            raise ValueError("Serviço não encontrado. Atualize a página e escolha de novo.")
+        if portal:
+            validar_regras_portal(cfg, dados["data"], dados["hora"])
+        intervalos = ocupacao_do_dia(conn, cfg, petshop_id, dados["data"])
+        if not tem_vaga(intervalos, dados["hora"], servico["duracao"], cfg["capacidade"]):
+            raise Conflito
+        novo = {
+            "id": str(uuid.uuid4()),
+            "petshop_id": petshop_id,
+            "data": dados["data"],
+            "hora": dados["hora"],
+            "pet": dados["pet"],
+            "tutor": dados["tutor"],
+            "telefone": dados["telefone"],
+            "servico": servico["nome"],
+            "preco": servico["preco"],
+            "duracao": servico["duracao"],
+            "status": "Confirmado",
+            "origem": origem,
+            "codigo": f"#PET-{uuid.uuid4().hex[:4].upper()}",
+            "request_id": request_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        conn.execute(
+            f"INSERT INTO appointments ({', '.join(novo)}) VALUES ({', '.join('?' * len(novo))})",
+            tuple(novo.values()),
+        )
+        conn.commit()
+        return novo
+    finally:
+        conn.close()
+
+
+def horarios_indisponiveis(petshop_id, portal):
+    dia = normalizar_data(request.args.get("data"))
+    conn = get_db()
+    try:
+        cfg = carregar_config(conn, petshop_id)
+        intervalos = ocupacao_do_dia(conn, cfg, petshop_id, dia)
+    finally:
+        conn.close()
+    servico = achar_servico(cfg, texto(request.args.get("servico")))
+    duracao = servico["duracao"] if servico else min(s["duracao"] for s in cfg["servicos"])
+    fechado = bool(motivo_dia_fechado(cfg, dia))
+    ocupados = [
+        h for h in cfg["horarios"]
+        if (portal and (fechado or ja_passou(dia, h))) or not tem_vaga(intervalos, h, duracao, cfg["capacidade"])
+    ]
+    return {
+        "petshop_id": petshop_id, "data": dia, "fechado": fechado, "ocupados": ocupados,
+        "livres": [h for h in cfg["horarios"] if h not in ocupados],
+    }
 
 
 def init_db():
@@ -102,6 +476,15 @@ def init_db():
         )
         """
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS login_falhas (chave TEXT NOT NULL, quando REAL NOT NULL)"
+    )
+    colunas = {row["name"] for row in conn.execute("PRAGMA table_info(appointments)")}
+    if "duracao" not in colunas:
+        conn.execute("ALTER TABLE appointments ADD COLUMN duracao INTEGER")
+    if "request_id" not in colunas:
+        conn.execute("ALTER TABLE appointments ADD COLUMN request_id TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agenda_dia ON appointments (petshop_id, data)")
     conn.commit()
 
     petshop_row = conn.execute("SELECT id FROM petshops WHERE slug = ?", ("lavapet-demo",)).fetchone()
@@ -114,8 +497,18 @@ def init_db():
     else:
         petshop_id = petshop_row["id"]
 
-    user_row = conn.execute("SELECT id FROM users WHERE email = ?", (DEFAULT_ADMIN_EMAIL.lower(),)).fetchone()
-    if not user_row:
+    admins = conn.execute("SELECT email, password_hash FROM users WHERE role = 'super_admin'").fetchall()
+    for admin in admins:
+        if any(senha_confere(s, admin["password_hash"]) for s in SENHAS_INSEGURAS):
+            print("ATENÇÃO: há um super admin com senha padrão conhecida. Troque-a no painel.", file=sys.stderr)
+
+    user_row = conn.execute("SELECT id FROM users WHERE email = ?", (DEFAULT_ADMIN_EMAIL,)).fetchone()
+    if not user_row and (DEFAULT_ADMIN_EMAIL or not admins):
+        erro = validar_senha_nova(DEFAULT_ADMIN_PASSWORD)
+        if not DEFAULT_ADMIN_EMAIL or erro or DEFAULT_ADMIN_PASSWORD in SENHAS_INSEGURAS:
+            conn.commit()
+            conn.close()
+            sys.exit("Defina ADMIN_EMAIL e uma ADMIN_PASSWORD própria (8+ caracteres) no .env para criar o primeiro acesso.")
         password_hash = bcrypt.hashpw(DEFAULT_ADMIN_PASSWORD.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         conn.execute(
             """
@@ -125,7 +518,7 @@ def init_db():
             (
                 str(uuid.uuid4()),
                 "Admin Master",
-                DEFAULT_ADMIN_EMAIL.lower(),
+                DEFAULT_ADMIN_EMAIL,
                 password_hash,
                 "super_admin",
                 petshop_id,
@@ -201,22 +594,31 @@ def health():
 
 @app.route("/api/auth/login", methods=["POST"])
 def login():
-    data = request.get_json(silent=True) or {}
-    email = (data.get("email") or "").strip().lower()
+    data = corpo_json()
+    email = texto(data.get("email"), 254).lower()
     password = data.get("password") or ""
 
     if not email or not password:
         return jsonify({"error": "Email e senha obrigatórios."}), 400
 
+    chave = f"{email}|{request.remote_addr}"
+    agora = time.time()
     conn = get_db()
-    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-    conn.close()
-
-    if not user:
-        return jsonify({"error": "Credenciais inválidas."}), 401
-
-    if not bcrypt.checkpw(password.encode("utf-8"), user["password_hash"].encode("utf-8")):
-        return jsonify({"error": "Credenciais inválidas."}), 401
+    try:
+        conn.execute("DELETE FROM login_falhas WHERE quando < ?", (agora - LOGIN_JANELA_SEGUNDOS,))
+        # Conta a tentativa antes de conferir a senha, para que chamadas simultâneas não furem o limite.
+        conn.execute("INSERT INTO login_falhas (chave, quando) VALUES (?, ?)", (chave, agora))
+        tentativas = conn.execute("SELECT COUNT(*) FROM login_falhas WHERE chave = ?", (chave,)).fetchone()[0]
+        conn.commit()
+        if tentativas > LOGIN_MAX_FALHAS:
+            return jsonify({"error": "Muitas tentativas. Aguarde 15 minutos e tente de novo."}), 429
+        user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if not user or not senha_confere(password, user["password_hash"]):
+            return jsonify({"error": "Credenciais inválidas."}), 401
+        conn.execute("DELETE FROM login_falhas WHERE chave = ?", (chave,))
+        conn.commit()
+    finally:
+        conn.close()
 
     petshops = []
     conn = get_db()
@@ -256,7 +658,7 @@ def select_petshop():
     if not user:
         return jsonify({"error": "Token inválido."}), 401
 
-    data = request.get_json(silent=True) or {}
+    data = corpo_json()
     petshop_id = data.get("petshop_id")
     if not petshop_id:
         return jsonify({"error": "petshop_id obrigatório."}), 400
@@ -321,9 +723,9 @@ def petshops():
     if user["role"] != "super_admin":
         return jsonify({"error": "Apenas super admin pode criar petshop."}), 403
 
-    data = request.get_json(silent=True) or {}
-    name = (data.get("name") or "").strip()
-    slug = (data.get("slug") or "").strip().lower().replace(" ", "-")
+    data = corpo_json()
+    name = texto(data.get("name"))
+    slug = texto(data.get("slug")).lower().replace(" ", "-")
     if not name or not slug:
         return jsonify({"error": "Nome e slug são obrigatórios."}), 400
 
@@ -351,29 +753,33 @@ def users():
 
     if request.method == "GET":
         petshop_id = request.args.get("petshop_id")
-        if user["role"] != "super_admin" and user["petshop_id"] != petshop_id:
-            return jsonify({"error": "Sem acesso."}), 403
+        if not pode_administrar(user) or (user["role"] != "super_admin" and user["petshop_id"] != petshop_id):
+            return jsonify({"error": "Apenas o administrador pode ver os usuários."}), 403
 
+        campos = "id, name, email, role, petshop_id, created_at"  # nunca o password_hash
         conn = get_db()
         if petshop_id:
-            rows = conn.execute("SELECT * FROM users WHERE petshop_id = ? ORDER BY name ASC", (petshop_id,)).fetchall()
+            rows = conn.execute(f"SELECT {campos} FROM users WHERE petshop_id = ? ORDER BY name ASC", (petshop_id,)).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM users ORDER BY name ASC").fetchall()
+            rows = conn.execute(f"SELECT {campos} FROM users ORDER BY name ASC").fetchall()
         conn.close()
         return jsonify({"users": [dict(row) for row in rows]})
 
-    if user["role"] not in ("super_admin", "admin_petshop"):
+    if not pode_administrar(user):
         return jsonify({"error": "Sem permissão para criar usuários."}), 403
 
-    data = request.get_json(silent=True) or {}
-    name = (data.get("name") or "").strip()
-    email = (data.get("email") or "").strip().lower()
+    data = corpo_json()
+    name = texto(data.get("name"))
+    email = texto(data.get("email"), 254).lower()
     password = data.get("password") or ""
-    role = (data.get("role") or "admin_petshop").strip().lower()
+    role = (texto(data.get("role")) or "funcionario").lower()
     petshop_id = data.get("petshop_id") or user.get("selected_petshop_id") or user.get("petshop_id")
 
-    if not name or not email or len(password) < 6:
-        return jsonify({"error": "Nome, email e senha com pelo menos 6 caracteres são obrigatórios."}), 400
+    if not name or not email:
+        return jsonify({"error": "Nome e email são obrigatórios."}), 400
+    erro = validar_senha_nova(password)
+    if erro:
+        return jsonify({"error": erro}), 400
 
     allowed_roles = {"admin_petshop", "funcionario"}
     if user["role"] == "super_admin":
@@ -398,12 +804,13 @@ def change_password():
     if not user:
         return jsonify({"error": "Token inválido."}), 401
 
-    data = request.get_json(silent=True) or {}
+    data = corpo_json()
     current_password = data.get("current_password") or ""
     new_password = data.get("new_password") or ""
-    if len(new_password) < 6:
-        return jsonify({"error": "A nova senha precisa ter pelo menos 6 caracteres."}), 400
-    if not bcrypt.checkpw(current_password.encode("utf-8"), user["password_hash"].encode("utf-8")):
+    erro = validar_senha_nova(new_password)
+    if erro:
+        return jsonify({"error": erro}), 400
+    if not senha_confere(current_password, user["password_hash"]):
         return jsonify({"error": "Senha atual incorreta."}), 400
 
     password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
@@ -420,61 +827,76 @@ def config_endpoint():
     if not user:
         return jsonify({"error": "Token inválido."}), 401
 
-    petshop_id = request.args.get("petshop_id") or (request.get_json(silent=True) or {}).get("petshop_id") or user.get("selected_petshop_id") or user.get("petshop_id")
+    petshop_id = request.args.get("petshop_id") or corpo_json().get("petshop_id") or user.get("selected_petshop_id") or user.get("petshop_id")
     if not petshop_id:
         return jsonify({"error": "petshop_id obrigatório."}), 400
 
     if user["role"] != "super_admin" and user["petshop_id"] != petshop_id:
         return jsonify({"error": "Sem acesso a este petshop."}), 403
 
-    if request.method == "GET":
-        conn = get_db()
-        row = conn.execute("SELECT * FROM petshop_settings WHERE petshop_id = ?", (petshop_id,)).fetchone()
-        conn.close()
-        default_cfg = {
-            "configurado": False,
-            "nome": "Lava Pet",
-            "slogan": "Estética e Conforto Animal",
-            "whatsapp": "",
-            "corPrimaria": "#84364c",
-            "horarios": ["08:00", "09:00", "10:00", "11:00", "13:00", "14:00", "15:00", "16:00", "17:00"],
-            "diasFechados": [0],
-            "pix": {"chave": "", "nome": "", "sinal": 30},
-            "servicos": [
-                {"nome": "Banho", "descricao": "Banho hidratante com shampoo neutro", "preco": 50, "duracao": 60},
-                {"nome": "Tosa", "descricao": "Tosa higiênica ou geral", "preco": 60, "duracao": 60},
-                {"nome": "Banho e Tosa", "descricao": "Combo completo com perfume", "preco": 90, "duracao": 90}
-            ],
-            "templates": {
-                "confirmacao": "Olá {tutor}! Agendamento confirmado: {pet} - {servico} em {data} às {hora}. Código {codigo}. {empresa}",
-                "lembrete": "Olá {tutor}! Lembrete: {pet} tem {servico} amanhã às {hora}. {empresa}"
-            }
-        }
-        if not row:
-            return jsonify({"config": default_cfg})
-        return jsonify({"config": json.loads(row["config_json"])})
-
-    data = request.get_json(silent=True) or {}
-    config = data.get("config")
-    if not isinstance(config, dict):
-        return jsonify({"error": "Configuração inválida."}), 400
-
     conn = get_db()
-    row = conn.execute("SELECT id FROM petshop_settings WHERE petshop_id = ?", (petshop_id,)).fetchone()
-    payload = json.dumps(config, ensure_ascii=False)
-    if row:
-        conn.execute(
-            "UPDATE petshop_settings SET config_json = ?, updated_at = ? WHERE petshop_id = ?",
-            (payload, datetime.now(timezone.utc).isoformat(), petshop_id),
-        )
-    else:
-        conn.execute(
-            "INSERT INTO petshop_settings (id, petshop_id, config_json, updated_at) VALUES (?, ?, ?, ?)",
-            (str(uuid.uuid4()), petshop_id, payload, datetime.now(timezone.utc).isoformat()),
-        )
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True, "petshop_id": petshop_id, "config": config})
+    try:
+        if request.method == "GET":
+            return jsonify({"config": carregar_config(conn, petshop_id)})
+
+        if not pode_administrar(user):
+            return jsonify({"error": "Apenas o administrador pode alterar a configuração."}), 403
+        config = corpo_json().get("config")
+        if not isinstance(config, dict):
+            return jsonify({"error": "Configuração inválida."}), 400
+        try:
+            novo = normalizar_config(config, estrito=True)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        conn.execute("BEGIN IMMEDIATE")
+        # Os bloqueios têm endpoint próprio; uma tela desatualizada não pode apagá-los.
+        novo["bloqueios"] = carregar_config(conn, petshop_id)["bloqueios"]
+        gravar_config(conn, petshop_id, novo)
+        conn.commit()
+        return jsonify({"ok": True, "petshop_id": petshop_id, "config": novo})
+    finally:
+        conn.close()
+
+
+@app.route("/api/bloqueios", methods=["POST"])
+def bloqueios_endpoint():
+    user = get_current_user_from_request()
+    if not user:
+        return jsonify({"error": "Token inválido."}), 401
+    data = corpo_json()
+    petshop_id = data.get("petshop_id") or user.get("selected_petshop_id") or user.get("petshop_id")
+    if not petshop_id or not pode_administrar(user) or not user_has_access(user, petshop_id):
+        return jsonify({"error": "Apenas o administrador pode bloquear datas."}), 403
+    try:
+        dia = normalizar_data(data.get("data"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cfg = carregar_config(conn, petshop_id)
+        datas = set(cfg["bloqueios"]["datas"])
+        datas.discard(dia) if data.get("bloqueado") is False else datas.add(dia)
+        cfg["bloqueios"] = {"datas": sorted(datas)}
+        gravar_config(conn, petshop_id, cfg)
+        conn.commit()
+        return jsonify({"ok": True, "bloqueios": cfg["bloqueios"]})
+    finally:
+        conn.close()
+
+
+@app.route("/api/slots", methods=["GET"])
+def slots():
+    user = get_current_user_from_request()
+    if not user:
+        return jsonify({"error": "Token inválido."}), 401
+    petshop_id = request.args.get("petshop_id") or user.get("selected_petshop_id") or user.get("petshop_id")
+    if not petshop_id or not user_has_access(user, petshop_id):
+        return jsonify({"error": "Sem acesso a este petshop."}), 403
+    try:
+        return jsonify(horarios_indisponiveis(petshop_id, portal=False))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/api/appointments", methods=["GET", "POST"])
@@ -483,7 +905,7 @@ def appointments():
     if not user:
         return jsonify({"error": "Token inválido."}), 401
 
-    petshop_id = request.args.get("petshop_id") or (request.get_json(silent=True) or {}).get("petshop_id") or user.get("selected_petshop_id") or user.get("petshop_id")
+    petshop_id = request.args.get("petshop_id") or corpo_json().get("petshop_id") or user.get("selected_petshop_id") or user.get("petshop_id")
     if not petshop_id:
         return jsonify({"error": "petshop_id obrigatório."}), 400
 
@@ -499,38 +921,27 @@ def appointments():
         conn.close()
         return jsonify({"appointments": [dict(row) for row in rows]})
 
-    data = request.get_json(silent=True) or {}
-    required = ["data", "hora", "pet", "tutor", "servico"]
-    missing = [field for field in required if not data.get(field)]
+    return responder_criacao(petshop_id, corpo_json(), origem="Balcão / Telefone")
+
+
+def responder_criacao(petshop_id, data, origem, portal=False):
+    dados = {k: texto(data.get(k)) for k in ("data", "hora", "pet", "tutor", "servico", "telefone", "request_id")}
+    missing = [k for k in ("data", "hora", "pet", "tutor", "servico") if not dados[k]]
     if missing:
         return jsonify({"error": "Campos obrigatórios ausentes: " + ", ".join(missing)}), 400
-
-    appointment_id = str(uuid.uuid4())
-    conn = get_db()
-    conn.execute(
-        """
-        INSERT INTO appointments (id, petshop_id, data, hora, pet, tutor, telefone, servico, preco, status, origem, codigo, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            appointment_id,
-            petshop_id,
-            data.get("data"),
-            data.get("hora"),
-            data.get("pet"),
-            data.get("tutor"),
-            data.get("telefone") or "",
-            data.get("servico"),
-            float(data.get("preco") or 0),
-            data.get("status") or "Confirmado",
-            data.get("origem") or "SaaS",
-            data.get("codigo") or f"PET-{appointment_id[:6].upper()}",
-            datetime.now(timezone.utc).isoformat(),
-        ),
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True, "appointment": {"id": appointment_id, "petshop_id": petshop_id}}), 201
+    if portal and not 10 <= len(re.sub(r"\D", "", dados["telefone"])) <= 13:
+        return jsonify({"error": "Informe um WhatsApp válido, com DDD."}), 400
+    raca = texto(data.get("raca"))
+    if raca:
+        dados["pet"] = f"{dados['pet']} ({raca})"
+    try:
+        novo = criar_agendamento(petshop_id, dados, origem, portal)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Conflito:
+        return jsonify({"error": "Horário já reservado. Escolha outro."}), 409
+    campos = ("id", "petshop_id", "codigo", "pet", "servico", "preco", "duracao", "data", "hora", "status", "origem")
+    return jsonify({"ok": True, "appointment": {k: novo[k] for k in campos}}), 201
 
 
 @app.route("/api/appointments/<appointment_id>", methods=["PUT", "DELETE"])
@@ -555,26 +966,63 @@ def appointment_by_id(appointment_id):
         conn.close()
         return jsonify({"ok": True, "deleted": appointment_id})
 
-    data = request.get_json(silent=True) or {}
-    update_fields = []
-    values = []
-    for field in ["data", "hora", "pet", "tutor", "telefone", "servico", "preco", "status", "origem", "codigo"]:
-        if field in data:
-            update_fields.append(f"{field} = ?")
-            values.append(data[field])
-    if not update_fields:
+    data = corpo_json()
+    mudancas = {k: texto(data[k]) for k in ("data", "hora", "pet", "tutor", "telefone", "servico", "status") if k in data}
+    try:
+        if not mudancas:
+            raise ValueError("Nenhum campo para atualizar.")
+        if any(not mudancas[k] for k in ("pet", "tutor") if k in mudancas):
+            raise ValueError("Pet e tutor não podem ficar vazios.")
+        if mudancas.get("status", "Confirmado") not in STATUS_VALIDOS:
+            raise ValueError("Status inválido.")
+        if "data" in mudancas:
+            mudancas["data"] = normalizar_data(mudancas["data"])
+        if "hora" in mudancas:
+            mudancas["hora"] = normalizar_hora(mudancas["hora"])
+
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT * FROM appointments WHERE id = ?", (appointment_id,)).fetchone()
+        if not existing:
+            return jsonify({"error": "Agendamento não encontrado."}), 404
+        final = {**dict(existing), **mudancas}
+        cfg = carregar_config(conn, existing["petshop_id"])
+        servico = achar_servico(cfg, final["servico"])
+        if final["servico"] != existing["servico"]:
+            if not servico:
+                raise ValueError("Serviço não encontrado.")
+            mudancas["preco"], mudancas["duracao"] = servico["preco"], servico["duracao"]
+            final.update(mudancas)
+        ocupa_outro_espaco = any(final[k] != existing[k] for k in ("data", "hora", "servico"))
+        reativado = existing["status"] == "Cancelado" and final["status"] != "Cancelado"
+        if final["status"] != "Cancelado" and (ocupa_outro_espaco or reativado):
+            duracao = final["duracao"] or (servico["duracao"] if servico else DURACAO_PADRAO)
+            intervalos = ocupacao_do_dia(conn, cfg, existing["petshop_id"], final["data"], ignorar_id=appointment_id)
+            if not tem_vaga(intervalos, final["hora"], duracao, cfg["capacidade"]):
+                return jsonify({"error": "Horário já reservado. Escolha outro."}), 409
+        conn.execute(
+            f"UPDATE appointments SET {', '.join(f'{k} = ?' for k in mudancas)} WHERE id = ?",
+            (*mudancas.values(), appointment_id),
+        )
+        conn.commit()
+        return jsonify({"ok": True, "updated": appointment_id})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    finally:
         conn.close()
-        return jsonify({"error": "Nenhum campo para atualizar."}), 400
-    values.append(appointment_id)
-    conn.execute(f"UPDATE appointments SET {', '.join(update_fields)} WHERE id = ?", values)
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True, "updated": appointment_id})
+
+
+_db_pronto = False
+_db_trava = threading.Lock()
 
 
 @app.before_request
 def ensure_db_ready():
-    init_db()
+    global _db_pronto
+    if not _db_pronto:
+        with _db_trava:
+            if not _db_pronto:
+                init_db()
+                _db_pronto = True
 
 
 # =====================================================
@@ -596,17 +1044,9 @@ def public_config():
     if not petshop_id:
         return jsonify({"error": "Nenhum petshop cadastrado."}), 404
     conn = get_db()
-    row = conn.execute(
-        "SELECT config_json FROM petshop_settings WHERE petshop_id = ?", (petshop_id,)
-    ).fetchone()
-    shop = conn.execute("SELECT name FROM petshops WHERE id = ?", (petshop_id,)).fetchone()
+    cfg = carregar_config(conn, petshop_id)
     conn.close()
-    if row and row["config_json"]:
-        try:
-            return jsonify({"petshop_id": petshop_id, "config": json.loads(row["config_json"])})
-        except Exception:
-            pass
-    return jsonify({"petshop_id": petshop_id, "config": None, "petshop_name": shop["name"] if shop else ""})
+    return jsonify({"petshop_id": petshop_id, "config": cfg})
 
 
 @app.route("/api/public/slots", methods=["GET"])
@@ -614,16 +1054,10 @@ def public_slots():
     petshop_id = get_single_petshop_id()
     if not petshop_id:
         return jsonify({"error": "Nenhum petshop cadastrado."}), 404
-    data = (request.args.get("data") or "").strip()
-    if not data:
-        return jsonify({"error": "Informe ?data=AAAA-MM-DD."}), 400
-    conn = get_db()
-    rows = conn.execute(
-        "SELECT hora FROM appointments WHERE petshop_id = ? AND data = ? AND (status IS NULL OR status != 'Cancelado')",
-        (petshop_id, data),
-    ).fetchall()
-    conn.close()
-    return jsonify({"petshop_id": petshop_id, "data": data, "ocupados": [r["hora"] for r in rows]})
+    try:
+        return jsonify(horarios_indisponiveis(petshop_id, portal=True))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/api/public/appointments", methods=["POST"])
@@ -631,78 +1065,30 @@ def public_create_appointment():
     petshop_id = get_single_petshop_id()
     if not petshop_id:
         return jsonify({"error": "Nenhum petshop cadastrado."}), 404
-    data = request.get_json(silent=True) or {}
-    # Aceita tanto {pet,...} quanto {petNome,...} vindos do portal
-    pet = (data.get("pet") or data.get("petNome") or "").strip()
-    tutor = (data.get("tutor") or data.get("tutorNome") or "").strip()
-    servico = (data.get("servico") or "").strip()
-    dia = (data.get("data") or "").strip()
-    hora = (data.get("hora") or "").strip()
-    telefone = (data.get("telefone") or data.get("tutorTelefone") or "").strip()
-    raca = (data.get("raca") or data.get("petRaca") or "").strip()
-    missing = [k for k, v in {"pet": pet, "tutor": tutor, "servico": servico, "data": dia, "hora": hora}.items() if not v]
-    if missing:
-        return jsonify({"error": "Campos obrigatórios ausentes: " + ", ".join(missing)}), 400
-    conn = get_db()
-    conflito = conn.execute(
-        "SELECT id FROM appointments WHERE petshop_id = ? AND data = ? AND hora = ? AND (status IS NULL OR status != 'Cancelado')",
-        (petshop_id, dia, hora),
-    ).fetchone()
-    if conflito:
-        conn.close()
-        return jsonify({"error": "Horário já reservado."}), 409
-    appointment_id = str(uuid.uuid4())
-    codigo = data.get("codigo") or f"PET-{appointment_id[:6].upper()}"
-    nome_pet = f"{pet} ({raca})" if raca else pet
-    conn.execute(
-        """INSERT INTO appointments (id, petshop_id, data, hora, pet, tutor, telefone, servico, preco, status, origem, codigo, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (
-            appointment_id, petshop_id, dia, hora, nome_pet, tutor, telefone,
-            servico, float(data.get("preco") or 0), "Confirmado", "Site",
-            codigo, datetime.now(timezone.utc).isoformat(),
-        ),
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True, "appointment": {"id": appointment_id, "codigo": codigo}}), 201
+    return responder_criacao(petshop_id, corpo_json(), origem="Site", portal=True)
 
 
-# Servir o front estático pelo mesmo Flask (modo 1 cliente):
-# / -> preview.html, /admin -> admin.html, /sobre -> landing.html
+# Páginas e arquivos do front: só o que está nas listas do topo do arquivo.
 @app.route("/")
 def _serve_portal():
     return send_from_directory(BASE_DIR, "preview.html")
 
 
-@app.route("/admin")
-def _serve_admin():
-    return send_from_directory(BASE_DIR, "admin.html")
-
-
-@app.route("/sobre")
-def _serve_sobre():
-    return send_from_directory(BASE_DIR, "landing.html")
-
-
-@app.route("/privacidade")
-def _serve_privacidade():
-    return send_from_directory(BASE_DIR, "privacidade.html")
-
-
 @app.route("/<path:filename>")
 def _serve_static(filename):
-    if filename.startswith("api/"):
+    arquivo = PAGINAS.get(filename, filename)
+    if arquivo not in ARQUIVOS_PUBLICOS:
         return jsonify({"error": "Rota não encontrada."}), 404
-    target = (BASE_DIR / filename)
-    if target.is_file():
-        return send_from_directory(BASE_DIR, filename)
-    if filename in ("agendar", "gestor"):
-        fallback = "preview.html" if filename == "agendar" else "admin.html"
-        return send_from_directory(BASE_DIR, fallback)
-    return jsonify({"error": "Rota não encontrada."}), 404
+    return send_from_directory(BASE_DIR, arquivo)
 
 
 if __name__ == "__main__":
     init_db()
-    app.run(host="0.0.0.0", port=APP_PORT, debug=True)
+    if os.getenv("APP_DEBUG") == "1":
+        # O depurador executa código: só pode escutar nesta máquina.
+        app.run(host="127.0.0.1", port=APP_PORT, debug=True)
+    else:
+        from waitress import serve
+
+        print(f"Lava Pet em http://127.0.0.1:{APP_PORT}/ (painel em /admin)")
+        serve(app, host="0.0.0.0", port=APP_PORT)

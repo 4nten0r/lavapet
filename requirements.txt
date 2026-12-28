@@ -1,0 +1,7 @@
+flask>=3.0,<4
+flask-cors>=5.0,<7
+python-dotenv>=1.0,<2
+bcrypt>=4.1,<6
+pyjwt>=2.8,<3
+waitress>=3.0.1,<4
+tzdata

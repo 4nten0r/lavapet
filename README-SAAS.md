@@ -13,10 +13,12 @@ existindo, mas com 1 loja ele seleciona sozinho.
 cp .env.example .env
 # edite ADMIN_EMAIL, ADMIN_PASSWORD, DEFAULT_PETSHOP_NAME e JWT_SECRET
 ```
+O servidor não inicia com `JWT_SECRET` ausente, com menos de 32 caracteres ou igual ao exemplo, nem cria o primeiro
+acesso com senha curta ou padrão.
 
 2. Instale as dependências uma vez:
 ```bash
-python -m pip install flask flask-cors python-dotenv bcrypt pyjwt
+python -m pip install -r requirements.txt
 ```
 
 3. Inicie o backend (ele serve o front + a API na mesma porta):
@@ -42,9 +44,9 @@ Não precisa de `python -m http.server` separado nem de planilha. Deixe
 
 ### Públicos (portal, sem login)
 - `GET /api/public/config` — configuração oficial da loja.
-- `GET /api/public/slots?data=AAAA-MM-DD` — horários ocupados do dia.
+- `GET /api/public/slots?data=AAAA-MM-DD&servico=Banho` — horários livres e indisponíveis, considerando a duração do serviço.
 - `POST /api/public/appointments` — cria reserva com trava anti-conflito
-(409 `Horário já reservado` se duplicar).
+(409 `Horário já reservado` se não houver vaga). Preço, duração e código são definidos pelo servidor.
 
 ## Endpoints principais
 
@@ -53,8 +55,8 @@ Body:
 
 ```json
 {
-  "email": "admin@lavapet.com",
-  "password": "123456"
+  "email": "gestor@sualoja.com",
+  "password": "sua-senha"
 }
 ```
 
@@ -127,7 +129,13 @@ Troca a senha do usuário autenticado sem armazenar credenciais no navegador.
 ```
 
 ### GET/POST /api/config
-Lê ou grava as configurações do petshop selecionado.
+Lê ou grava as configurações do petshop selecionado. Só administradores gravam.
+
+### POST /api/bloqueios
+Bloqueia ou libera uma data: `{"data": "2027-01-01", "bloqueado": true}`. Só administradores.
+
+### GET /api/slots
+Horários livres para o balcão (`data` e `servico` na query).
 
 ### GET/POST /api/appointments
 Lista ou cria agendamentos persistidos no petshop selecionado.
@@ -138,7 +146,10 @@ Atualiza status ou remove um agendamento existente.
 ## Regras de negócio
 - `super_admin` pode ver todos os petshops e todos os usuários.
 - `admin_petshop` só gerencia um petshop.
-- `funcionario` mantém vínculo ao petshop.
+- `funcionario` opera a agenda, mas não altera configuração, folgas nem vê usuários.
+- Portal e balcão usam a mesma regra de vaga: duração do serviço e atendimentos simultâneos (**Config**).
+- O balcão pode agendar em dia fechado ou fora da grade (encaixe), mas nunca acima da capacidade.
+- Após 8 tentativas de login com falha em 15 minutos, o acesso daquele e-mail e IP é pausado.
 - A seleção de petshop fica centralizada no backend, não no navegador.
 
 ## Uso no painel
@@ -150,6 +161,12 @@ Atualiza status ou remove um agendamento existente.
 
 ## Produção
 - Troque `JWT_SECRET`, `ADMIN_PASSWORD` e `APP_PORT` no ambiente de produção.
-- Restrinja `CORS` ao domínio real do cliente.
-- Use HTTPS e um servidor WSGI, como Gunicorn ou Waitress, em vez do servidor de desenvolvimento do Flask.
+- Front em outro domínio: informe-o em `CORS_ORIGINS` e aponte `LAVAPET_SAAS_URL` para o backend. Sem backend, o portal não confirma reservas.
+- Atrás de proxy reverso, defina `TRUST_PROXY=1`.
+- Use HTTPS. `python server.py` já sobe com Waitress; `APP_DEBUG=1` liga o depurador só nesta máquina.
 - Faça backup de `saas.db` ou migre para PostgreSQL antes de operar em escala.
+
+## Testes
+```bash
+python -m unittest discover -s tests
+```

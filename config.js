@@ -5,7 +5,14 @@
 // ===================================================
 
 const LAVAPET_CONFIG_KEY = 'lavapet_empresa_config';
-const LAVAPET_BLOQUEIOS_KEY = 'lavapet_bloqueios';
+const LAVAPET_BLOQUEIOS_KEY = 'lavapet_bloqueios'; // legado: hoje os bloqueios vêm do servidor
+
+// Todo texto digitado por alguém passa por aqui antes de entrar em innerHTML.
+function escaparHtml(valor) {
+  return String(valor ?? '').replace(/[&<>"']/g, c => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
 
 // A URL da planilha legada (modo antigo) e a URL do backend SaaS
 // (modo 1 cliente) são fornecidas pelo api-config.js da instalação.
@@ -36,6 +43,8 @@ const CONFIG_PADRAO = {
   corPrimaria: '#84364c',
   horarios: ['08:00', '09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00', '17:00'],
   diasFechados: [0],
+  capacidade: 1,
+  bloqueios: { datas: [] },
   pix: { chave: '', nome: '', sinal: 30 },
   servicos: [
     { nome: 'Banho', descricao: 'Banho hidratante com shampoo neutro', preco: 50, duracao: 60 },
@@ -70,15 +79,8 @@ function salvarConfig(cfg) {
 }
 
 function obterBloqueios() {
-  try {
-    return JSON.parse(localStorage.getItem(LAVAPET_BLOQUEIOS_KEY) || '{"datas":[]}');
-  } catch (e) {
-    return { datas: [] };
-  }
-}
-
-function salvarBloqueios(b) {
-  localStorage.setItem(LAVAPET_BLOQUEIOS_KEY, JSON.stringify(b));
+  const datas = (obterConfig().bloqueios || {}).datas;
+  return { datas: Array.isArray(datas) ? datas : [] };
 }
 
 // Verifica se uma data está disponível (não fechada/bloqueada)
@@ -89,17 +91,6 @@ function dataDisponivel(dataISO, config) {
   const bloqueios = obterBloqueios();
   if ((bloqueios.datas || []).includes(dataISO)) return false;
   return true;
-}
-
-// Horários livres = config.horarios - ocupados - bloqueios
-function horariosLivres(dataISO, agendamentos, config) {
-  const cfg = config || obterConfig();
-  const bloqueios = obterBloqueios();
-  const bloqueados = (bloqueios.horarios || []).filter(b => b.data === dataISO).map(b => b.hora);
-  const ocupados = (agendamentos || [])
-    .filter(a => a.data === dataISO && a.status !== 'Cancelado')
-    .map(a => a.hora);
-  return cfg.horarios.filter(h => !ocupados.includes(h) && !bloqueados.includes(h));
 }
 
 // Formata data ISO para texto brasileiro curto

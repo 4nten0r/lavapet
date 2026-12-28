@@ -7,6 +7,12 @@ let agendamentosReais = [];
 let statusFiltroAtual = 'todos';
 let notificacoesAtivas = false;
 let audioCtx = null;
+let timerAgenda = null;
+let relogioIniciado = false;
+let consultaHorarios = 0;
+let versaoAgenda = 0; // sobe a cada alteração feita nesta tela
+let idsConhecidos = null; // null até a primeira carga, para não alertar reservas antigas
+const INTERVALO_AGENDA_MS = 30000;
 
 // ===================================================
 //   1. SEGURANÇA & AUTENTICAÇÃO (WEB CRYPTO SHA-256)
@@ -29,7 +35,7 @@ async function apiFetch(path, options = {}) {
   const res = await fetch(`${LAVAPET_API_BASE}${path}`, {
     ...options,
     headers,
-  });
+  }).catch(() => { throw new Error('sem conexão com o servidor.'); });
 
   const text = await res.text();
   let payload = null;
@@ -37,6 +43,13 @@ async function apiFetch(path, options = {}) {
     payload = text ? JSON.parse(text) : null;
   } catch (e) {
     payload = { error: text };
+  }
+
+  if (res.status === 401 && LAVAPET_AUTH_STATE.token) {
+    realizarLogout();
+    const msg = document.getElementById('msgErroLogin');
+    msg.innerText = 'Sua sessão expirou. Entre de novo.';
+    msg.classList.remove('hidden');
   }
 
   if (!res.ok) {
@@ -110,7 +123,7 @@ function renderizarSeletorPetshop() {
   }
 
   const options = LAVAPET_AUTH_STATE.petshops
-    .map((petshop) => `<option value="${petshop.id}" ${petshop.id === LAVAPET_AUTH_STATE.selectedPetshopId ? 'selected' : ''}>${petshop.name}</option>`)
+    .map((petshop) => `<option value="${escaparHtml(petshop.id)}" ${petshop.id === LAVAPET_AUTH_STATE.selectedPetshopId ? 'selected' : ''}>${escaparHtml(petshop.name)}</option>`)
     .join('');
 
   container.innerHTML = `
@@ -130,10 +143,14 @@ function renderizarSeletorPetshop() {
           body: JSON.stringify({ petshop_id: petshopId }),
         });
         LAVAPET_AUTH_STATE.selectedPetshopId = petshopId;
+        agendamentosReais = [];
+        idsConhecidos = null;
+        renderizarListaFiltrada();
         await carregarConfigDoPetshop();
         await carregarAgendamentosReais();
       } catch (err) {
-        console.error('Erro ao trocar petshop:', err);
+        select.value = LAVAPET_AUTH_STATE.selectedPetshopId;
+        alert(`Não foi possível trocar de loja: ${err.message}`);
       }
     });
   }
@@ -146,6 +163,7 @@ async function carregarConfigDoPetshop() {
     const cfg = data.config || obterConfig();
     localStorage.setItem(LAVAPET_CONFIG_KEY, JSON.stringify(cfg));
     aplicarIdentidadeVisual(cfg);
+    await migrarBloqueiosLocais();
   } catch (err) {
     console.error('Erro ao carregar configuração do petshop:', err);
   }
@@ -183,6 +201,10 @@ function alternarVisibilidadeSenha() {
   }
 }
 
+function podeAdministrar() {
+  return ['super_admin', 'admin_petshop'].includes(LAVAPET_AUTH_STATE.user?.role);
+}
+
 function verificarSessaoAtiva() {
   return Boolean(LAVAPET_AUTH_STATE.token);
 }
@@ -192,6 +214,10 @@ function realizarLogout() {
   LAVAPET_AUTH_STATE.user = null;
   LAVAPET_AUTH_STATE.petshops = [];
   LAVAPET_AUTH_STATE.selectedPetshopId = null;
+  clearInterval(timerAgenda);
+  timerAgenda = null;
+  agendamentosReais = [];
+  idsConhecidos = null;
   document.getElementById('dashboardScreen').classList.add('hidden');
   document.getElementById('authScreen').classList.remove('hidden');
 }
@@ -213,7 +239,10 @@ function mostrarDashboard() {
 
   // Iniciar relógio e carregar dados reais
   iniciarRelogio();
+  document.getElementById('btnConfiguracoes').classList.toggle('hidden', !podeAdministrar());
   carregarAgendamentosReais();
+  clearInterval(timerAgenda);
+  timerAgenda = setInterval(carregarAgendamentosReais, INTERVALO_AGENDA_MS);
 }
 
 
@@ -299,18 +328,15 @@ function atualizarBotaoNotificacao(ativo) {
 // ===================================================
 
 async function carregarAgendamentosReais() {
-  const gravados = localStorage.getItem('lavapet_real_appointments');
-  let locais = [];
-  try {
-    locais = gravados ? JSON.parse(gravados) : [];
-  } catch (e) {
-    locais = [];
-  }
-
   if (LAVAPET_AUTH_STATE.token && LAVAPET_AUTH_STATE.selectedPetshopId) {
+    const petshopId = LAVAPET_AUTH_STATE.selectedPetshopId;
+    const versao = versaoAgenda;
     try {
-      const data = await apiFetch(`/appointments?petshop_id=${encodeURIComponent(LAVAPET_AUTH_STATE.selectedPetshopId)}`);
-      agendamentosReais = (data.appointments || []).map((item) => ({
+      const data = await apiFetch(`/appointments?petshop_id=${encodeURIComponent(petshopId)}`);
+      mostrarAvisoAgenda('');
+      // Descarta resposta de outra loja ou anterior a uma alteração feita na tela.
+      if (petshopId !== LAVAPET_AUTH_STATE.selectedPetshopId || versao !== versaoAgenda) return;
+      const novos = (data.appointments || []).map((item) => ({
         ...item,
         id: String(item.id),
         data: normalizarDataAgenda(item.data),
@@ -323,12 +349,23 @@ async function carregarAgendamentosReais() {
         status: item.status || 'Confirmado',
         origem: item.origem || 'SaaS'
       }));
-      localStorage.setItem('lavapet_real_appointments', JSON.stringify(agendamentosReais));
-      renderizarListaFiltrada();
-      return;
+      avisarReservasDoSite(novos);
+      const mudou = JSON.stringify(novos) !== JSON.stringify(agendamentosReais);
+      agendamentosReais = novos;
+      if (mudou || !novos.length) renderizarListaFiltrada();
     } catch (e) {
-      console.warn('Falha ao carregar agenda do backend, usando fallback local:', e);
+      console.warn('Falha ao carregar agenda do backend:', e);
+      if (LAVAPET_AUTH_STATE.token) mostrarAvisoAgenda('Sem conexão com o servidor. A agenda abaixo pode estar desatualizada.');
     }
+    return;
+  }
+
+  const gravados = localStorage.getItem('lavapet_real_appointments');
+  let locais = [];
+  try {
+    locais = gravados ? JSON.parse(gravados) : [];
+  } catch (e) {
+    locais = [];
   }
 
   const apiUrl = obterApiUrl();
@@ -376,6 +413,24 @@ async function carregarAgendamentosReais() {
   renderizarListaFiltrada();
 }
 
+function mostrarAvisoAgenda(texto) {
+  const aviso = document.getElementById('avisoAgenda');
+  aviso.innerText = texto;
+  aviso.classList.toggle('hidden', !texto);
+}
+
+function avisarReservasDoSite(lista) {
+  const chegaram = idsConhecidos ? lista.filter(a => a.origem === 'Site' && !idsConhecidos.has(a.id)) : [];
+  idsConhecidos = new Set(lista.map(a => a.id));
+  if (!chegaram.length) return;
+  somChimeNotificacao();
+  if (notificacoesAtivas && "Notification" in window && Notification.permission === "granted") {
+    new Notification("Novo agendamento recebido", {
+      body: chegaram.map(a => `${formatarDataBr(a.data)} às ${a.hora}: ${a.servico}`).join('\n'),
+    });
+  }
+}
+
 function normalizarDataAgenda(valor) {
   if (!valor) return '';
   const texto = String(valor);
@@ -391,40 +446,44 @@ function normalizarHoraAgenda(valor) {
 }
 
 function salvarAgendamentosReais() {
-  localStorage.setItem('lavapet_real_appointments', JSON.stringify(agendamentosReais));
+  versaoAgenda++;
+  if (!LAVAPET_AUTH_STATE.token) {
+    localStorage.setItem('lavapet_real_appointments', JSON.stringify(agendamentosReais));
+  }
   renderizarListaFiltrada();
 }
 
 async function alterarStatus(id, novoStatus) {
-  const index = agendamentosReais.findIndex(a => a.id === id);
-  if (index !== -1) {
-    agendamentosReais[index].status = novoStatus;
-    if (LAVAPET_AUTH_STATE.token && LAVAPET_AUTH_STATE.selectedPetshopId) {
-      try {
-        await apiFetch(`/appointments/${id}`, {
-          method: 'PUT',
-          body: JSON.stringify({ status: novoStatus }),
-        });
-      } catch (err) {
-        console.error('Erro ao atualizar status no backend:', err);
-      }
+  if (!agendamentosReais.some(a => a.id === id)) return;
+  if (LAVAPET_AUTH_STATE.token) {
+    try {
+      await apiFetch(`/appointments/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: novoStatus }),
+      });
+    } catch (err) {
+      alert(`O status não foi alterado: ${err.message}`);
+      return;
     }
-    salvarAgendamentosReais();
   }
+  // Busca de novo: a lista pode ter sido recarregada enquanto o servidor respondia.
+  const item = agendamentosReais.find(a => a.id === id);
+  if (item) item.status = novoStatus;
+  salvarAgendamentosReais();
 }
 
 async function excluirAgendamento(id) {
-  if (confirm("Deseja realmente remover este agendamento da agenda?")) {
-    if (LAVAPET_AUTH_STATE.token && LAVAPET_AUTH_STATE.selectedPetshopId) {
-      try {
-        await apiFetch(`/appointments/${id}`, { method: 'DELETE' });
-      } catch (err) {
-        console.error('Erro ao deletar agendamento no backend:', err);
-      }
+  if (!confirm("Deseja realmente remover este agendamento da agenda?")) return;
+  if (LAVAPET_AUTH_STATE.token) {
+    try {
+      await apiFetch(`/appointments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    } catch (err) {
+      alert(`O agendamento não foi removido: ${err.message}`);
+      return;
     }
-    agendamentosReais = agendamentosReais.filter(a => a.id !== id);
-    salvarAgendamentosReais();
   }
+  agendamentosReais = agendamentosReais.filter(a => a.id !== id);
+  salvarAgendamentosReais();
 }
 
 
@@ -479,7 +538,7 @@ function renderizarListaFiltrada() {
       valor: item.preco
     }));
     const linkWhats = `https://api.whatsapp.com/send?phone=55${foneLimpo}&text=${msgWhats}`;
-    const itemId = JSON.stringify(String(item.id));
+    const itemId = escaparHtml(JSON.stringify(String(item.id)));
 
     // Cor do status (design system: .st-confirm/.st-doing/.st-done)
     let corBadge = "st st-confirm";
@@ -502,22 +561,22 @@ function renderizarListaFiltrada() {
         <div class="flex items-start justify-between">
           <div class="flex items-center gap-3">
             <div class="w-12 h-12 rounded-xl bg-slate-800/90 border border-white/10 flex flex-col items-center justify-center font-mono shadow-inner">
-              <span class="text-xs font-extrabold text-white">${item.hora}</span>
+              <span class="text-xs font-extrabold text-white">${escaparHtml(item.hora)}</span>
               <span class="text-[9px] text-slate-400">HORA</span>
             </div>
             <div>
               <h4 class="font-extrabold text-white text-sm flex items-center gap-1.5">
-                ${item.pet}
-                ${item.raca ? `<span class="text-[10px] font-normal text-slate-400">(${item.raca})</span>` : ''}
+                ${escaparHtml(item.pet)}
+                ${item.raca ? `<span class="text-[10px] font-normal text-slate-400">(${escaparHtml(item.raca)})</span>` : ''}
               </h4>
               <p class="text-xs font-semibold mt-0.5" style="color: var(--lavapet-wine);">
-                ${item.servico} • <span style="color: var(--lavapet-ink); font-weight: 800;">R$ ${item.preco || 50}</span>
+                ${escaparHtml(item.servico)} • <span style="color: var(--lavapet-ink); font-weight: 800;">R$ ${Number(item.preco) || 0}</span>
               </p>
             </div>
           </div>
 
           <span class="${corBadge}">
-            ${item.status}
+            ${escaparHtml(item.status)}
           </span>
         </div>
 
@@ -525,16 +584,16 @@ function renderizarListaFiltrada() {
         <div class="bg-slate-900/40 p-2.5 rounded-xl border border-white/5 flex items-center justify-between text-xs">
           <div>
             <span class="text-slate-400 text-[10px] block">Tutor Responsável</span>
-            <span class="font-semibold text-slate-200">${item.tutor}</span>
+            <span class="font-semibold text-slate-200">${escaparHtml(item.tutor)}</span>
           </div>
           <div class="text-right">
             <span class="text-slate-400 text-[10px] block">Contato</span>
-            <span class="font-mono text-slate-300 text-[11px]">${item.telefone}</span>
+            <span class="font-mono text-slate-300 text-[11px]">${escaparHtml(item.telefone)}</span>
           </div>
         </div>
 
         <!-- Barra de Ações Rápidas -->
-        <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/5">
           <!-- Botão WhatsApp -->
           <div class="flex items-center gap-1.5">
             <a href="${linkWhats}" target="_blank" rel="noopener" class="lp-btn-ghost px-3 py-1.5 text-xs flex items-center gap-1.5 transition-all card-touch">
@@ -563,7 +622,7 @@ function renderizarListaFiltrada() {
               </button>
             `}
 
-            <button onclick="excluirAgendamento(${itemId})" class="p-1.5 text-slate-500 hover:text-[--bad] rounded-lg transition-colors" title="Cancelar Agendamento">
+            <button onclick="excluirAgendamento(${itemId})" class="p-1.5 text-xs text-slate-500 hover:text-[--bad] rounded-lg transition-colors" title="Excluir agendamento">
               Excluir
             </button>
           </div>
@@ -580,7 +639,7 @@ function atualizarMetricasDoDia(dataFiltro) {
   const total = agendadosDia.length;
   const receita = agendadosDia
     .filter(i => i.status !== 'Cancelado')
-    .reduce((acc, curr) => acc + (Number(curr.preco) || 50), 0);
+    .reduce((acc, curr) => acc + (Number(curr.preco) || 0), 0);
   const concluidos = agendadosDia.filter(i => i.status === 'Concluído').length;
 
   document.getElementById('metricaTotal').innerText = total;
@@ -610,8 +669,13 @@ function formatarDataBr(dataStr) {
 //   5. CONTROLE DE FILTROS & MODAL MANUAL
 // ===================================================
 
+// Data no fuso do aparelho. toISOString() usa UTC e vira o dia às 21h no Brasil.
+function dataLocalISO(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function definirDataFiltroHoje() {
-  const hoje = new Date().toISOString().split('T')[0];
+  const hoje = dataLocalISO();
   document.getElementById('filtroDataAdmin').value = hoje;
   renderizarListaFiltrada();
 }
@@ -619,7 +683,7 @@ function definirDataFiltroHoje() {
 function definirDataFiltroAmanha() {
   const amanhaObj = new Date();
   amanhaObj.setDate(amanhaObj.getDate() + 1);
-  const amanha = amanhaObj.toISOString().split('T')[0];
+  const amanha = dataLocalISO(amanhaObj);
   document.getElementById('filtroDataAdmin').value = amanha;
   renderizarListaFiltrada();
 }
@@ -656,19 +720,28 @@ function popularServicosManual() {
   const cfg = obterConfig();
   const select = document.getElementById('mServico');
   select.innerHTML = cfg.servicos.map(s =>
-    `<option value="${s.nome}" data-preco="${s.preco}">${s.nome} (R$ ${s.preco})</option>`
+    `<option value="${escaparHtml(s.nome)}" data-preco="${Number(s.preco)}">${escaparHtml(s.nome)} (R$ ${Number(s.preco)})</option>`
   ).join('');
 }
 
 // Recalcular horários livres quando data muda no modal
-function atualizarHorariosManual() {
-  const cfg = obterConfig();
+async function atualizarHorariosManual() {
   const data = document.getElementById('mData').value;
+  const servico = document.getElementById('mServico').value;
   const selectHora = document.getElementById('mHora');
-  const livres = horariosLivres(data, agendamentosReais, cfg);
-  selectHora.innerHTML = (livres.length ? livres : cfg.horarios).map(h =>
-    `<option value="${h}">${h}${livres.length ? '' : ' (avisar conflito)'}</option>`
-  ).join('');
+  const mostrar = (texto) => { selectHora.innerHTML = `<option value="">${escaparHtml(texto)}</option>`; };
+  const consulta = ++consultaHorarios;
+  if (!data) return mostrar('Escolha a data');
+  mostrar('Consultando...');
+  try {
+    const query = new URLSearchParams({ petshop_id: LAVAPET_AUTH_STATE.selectedPetshopId, data, servico });
+    const { livres } = await apiFetch(`/slots?${query}`);
+    if (consulta !== consultaHorarios) return;
+    if (!livres.length) return mostrar('Sem horário livre');
+    selectHora.innerHTML = livres.map(h => `<option value="${escaparHtml(h)}">${escaparHtml(h)}</option>`).join('');
+  } catch (err) {
+    if (consulta === consultaHorarios) mostrar('Erro ao consultar');
+  }
 }
 
 async function salvarAgendamentoManual(e) {
@@ -679,9 +752,13 @@ async function salvarAgendamentoManual(e) {
   const telefone = document.getElementById('mTutorTelefone').value.trim();
   const selectServico = document.getElementById('mServico');
   const servico = selectServico.value;
-  const preco = Number(selectServico.options[selectServico.selectedIndex].getAttribute('data-preco')) || 50;
+  const preco = Number(selectServico.options[selectServico.selectedIndex].getAttribute('data-preco')) || 0;
   const hora = document.getElementById('mHora').value;
   const data = document.getElementById('mData').value;
+  if (!hora) {
+    alert('Escolha um horário livre.');
+    return;
+  }
 
   const novo = {
     id: Date.now(),
@@ -704,18 +781,19 @@ async function salvarAgendamentoManual(e) {
         method: 'POST',
         body: JSON.stringify({
           petshop_id: LAVAPET_AUTH_STATE.selectedPetshopId,
-          data, hora, pet, tutor, telefone, servico, preco,
-          status: novo.status, origem: novo.origem,
+          data, hora, pet, raca, tutor, telefone, servico,
         }),
       });
-      novo.id = resposta.appointment.id;
+      // O pet já volta com a raça, no mesmo formato da agenda.
+      Object.assign(novo, resposta.appointment, { raca: undefined });
     } catch (err) {
-      alert(`Não foi possível gravar o agendamento no SaaS: ${err.message}`);
+      alert(`Não foi possível gravar o agendamento: ${err.message}`);
+      atualizarHorariosManual();
       return;
     }
   }
 
-  agendamentosReais.push(novo);
+  if (!agendamentosReais.some(a => a.id === novo.id)) agendamentosReais.push(novo);
   salvarAgendamentosReais();
 
   // Enviar também para o Google Sheets em segundo plano
@@ -756,6 +834,13 @@ function enviarLembreteWhatsApp(id) {
   window.open(`https://api.whatsapp.com/send?phone=55${fone}&text=${encodeURIComponent(msg)}`, '_blank');
 }
 
+// Aspas protegem o separador; o apóstrofo impede o Excel de executar texto como fórmula.
+function celulaCsv(valor) {
+  let texto = String(valor ?? '');
+  if (/^[=+\-@\t\r]/.test(texto)) texto = `'${texto}`;
+  return `"${texto.replace(/"/g, '""')}"`;
+}
+
 // Exportar relatório do dia filtrado em CSV
 function exportarRelatorioCSV() {
   const dataFiltro = document.getElementById('filtroDataAdmin').value;
@@ -766,7 +851,7 @@ function exportarRelatorioCSV() {
   }
   const cab = 'Data;Hora;Pet;Raca;Tutor;Telefone;Servico;Preco;Status;Origem';
   const corpo = linhas.map(a =>
-    [a.data, a.hora, a.pet, a.raca, a.tutor, a.telefone, a.servico, a.preco, a.status, a.origem].join(';')
+    [a.data, a.hora, a.pet, a.raca, a.tutor, a.telefone, a.servico, a.preco, a.status, a.origem].map(celulaCsv).join(';')
   ).join('\n');
   const blob = new Blob(['\ufeff' + cab + '\n' + corpo], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -783,6 +868,8 @@ function exportarRelatorioCSV() {
 // ===================================================
 
 function iniciarRelogio() {
+  if (relogioIniciado) return;
+  relogioIniciado = true;
   const atualizar = () => {
     const agora = new Date();
     const relogioEl = document.getElementById('relogioTopo');
@@ -816,7 +903,7 @@ window.addEventListener('storage', (e) => {
 //   7. INICIALIZAÇÃO DO SISTEMA
 // ===================================================
 document.addEventListener("DOMContentLoaded", async () => {
-  const hoje = new Date().toISOString().split('T')[0];
+  const hoje = dataLocalISO();
   const filtroData = document.getElementById('filtroDataAdmin');
   if (filtroData) {
     filtroData.value = hoje;
@@ -841,12 +928,15 @@ document.addEventListener("DOMContentLoaded", async () => {
 //   8. CONFIGURAÇÕES DA EMPRESA (WHITE-LABEL / ONBOARDING)
 // ===================================================
 
-function abrirConfiguracoes() {
+async function abrirConfiguracoes() {
+  await carregarConfigDoPetshop();
   const cfg = obterConfig();
   document.getElementById('confNome').value = cfg.nome;
   document.getElementById('confSlogan').value = cfg.slogan;
   document.getElementById('confWhatsapp').value = cfg.whatsapp;
   document.getElementById('confCor').value = cfg.corPrimaria;
+  document.getElementById('confCapacidade').value = cfg.capacidade;
+  document.querySelectorAll('.conf-dia-fechado').forEach(el => { el.checked = cfg.diasFechados.includes(Number(el.value)); });
   document.getElementById('confHorarios').value = cfg.horarios.join(', ');
   document.getElementById('confPixChave').value = cfg.pix.chave;
   document.getElementById('confPixNome').value = cfg.pix.nome;
@@ -860,6 +950,7 @@ function abrirConfiguracoes() {
 }
 
 function fecharConfiguracoes() {
+  carregarConfigDoPetshop(); // descarta serviços incluídos ou removidos sem salvar
   document.getElementById('modalConfiguracoes').classList.add('hidden');
 }
 
@@ -872,14 +963,14 @@ async function carregarUsuariosDoPetshop() {
     lista.innerHTML = (data.users || []).map((user) => `
       <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/50 border border-white/10">
         <div class="min-w-0">
-          <p class="text-xs font-bold text-slate-800 truncate">${user.name}</p>
-          <p class="text-[11px] text-slate-500 truncate">${user.email}</p>
+          <p class="text-xs font-bold text-slate-800 truncate">${escaparHtml(user.name)}</p>
+          <p class="text-[11px] text-slate-500 truncate">${escaparHtml(user.email)}</p>
         </div>
-        <span class="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[#84364c]">${user.role}</span>
+        <span class="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[#84364c]">${escaparHtml(user.role)}</span>
       </div>
     `).join('') || '<p class="text-xs text-slate-500">Nenhum usuário cadastrado.</p>';
   } catch (err) {
-    lista.innerHTML = `<p class="text-xs text-red-500">${err.message}</p>`;
+    lista.innerHTML = `<p class="text-xs text-red-500">${escaparHtml(err.message)}</p>`;
   }
 }
 
@@ -915,10 +1006,10 @@ function renderizarServicosConfig() {
     const linha = document.createElement('div');
     linha.className = 'flex items-center gap-2';
     linha.innerHTML = `
-      <input type="text" value="${s.nome}" data-idx="${i}" data-campo="nome" class="srv-input flex-1 glass-input p-2.5 rounded-xl text-xs" placeholder="Nome">
-      <input type="text" value="${s.descricao || ''}" data-idx="${i}" data-campo="descricao" class="srv-input flex-1 glass-input p-2.5 rounded-xl text-xs" placeholder="Descrição">
-      <input type="number" value="${s.preco}" data-idx="${i}" data-campo="preco" class="srv-input w-20 glass-input p-2.5 rounded-xl text-xs" placeholder="R$">
-      <input type="number" value="${s.duracao || 60}" data-idx="${i}" data-campo="duracao" class="srv-input w-20 glass-input p-2.5 rounded-xl text-xs" placeholder="min">
+      <input type="text" value="${escaparHtml(s.nome)}" data-idx="${i}" data-campo="nome" class="srv-input flex-1 glass-input p-2.5 rounded-xl text-xs" placeholder="Nome">
+      <input type="text" value="${escaparHtml(s.descricao)}" data-idx="${i}" data-campo="descricao" class="srv-input flex-1 glass-input p-2.5 rounded-xl text-xs" placeholder="Descrição">
+      <input type="number" value="${Number(s.preco)}" data-idx="${i}" data-campo="preco" class="srv-input w-20 glass-input p-2.5 rounded-xl text-xs" placeholder="R$">
+      <input type="number" value="${Number(s.duracao) || 60}" data-idx="${i}" data-campo="duracao" class="srv-input w-20 glass-input p-2.5 rounded-xl text-xs" placeholder="min">
       <button type="button" onclick="removerServicoConfig(${i})" class="px-2 py-2.5 rounded-xl bg-red-50 text-red-500 text-xs font-bold card-touch">Remover</button>`;
     container.appendChild(linha);
   });
@@ -947,26 +1038,51 @@ function renderizarBloqueiosConfig() {
   (bloqueios.datas || []).forEach(d => {
     const chip = document.createElement('span');
     chip.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-bold border border-rose-100';
-    chip.innerHTML = `${formatarDataBr(d)} <button type="button" onclick="desbloquearData('${d}')" class="font-black">x</button>`;
+    chip.innerHTML = `${escaparHtml(formatarDataBr(d))} <button type="button" onclick="desbloquearData(${escaparHtml(JSON.stringify(d))})" class="font-black">x</button>`;
     container.appendChild(chip);
   });
 }
 
-function bloquearDataConfig() {
+async function bloquearDataConfig() {
   const input = document.getElementById('confBloquearData');
   if (!input.value) return;
-  const bloqueios = obterBloqueios();
-  if (!bloqueios.datas.includes(input.value)) bloqueios.datas.push(input.value);
-  salvarBloqueios(bloqueios);
-  input.value = '';
-  renderizarBloqueiosConfig();
+  if (await gravarBloqueio(input.value, true)) input.value = '';
 }
 
 function desbloquearData(dataISO) {
-  const bloqueios = obterBloqueios();
-  bloqueios.datas = bloqueios.datas.filter(d => d !== dataISO);
-  salvarBloqueios(bloqueios);
-  renderizarBloqueiosConfig();
+  return gravarBloqueio(dataISO, false);
+}
+
+// Grava na hora no servidor, para o portal do cliente respeitar a folga.
+async function gravarBloqueio(data, bloqueado) {
+  try {
+    const resposta = await apiFetch('/bloqueios', {
+      method: 'POST',
+      body: JSON.stringify({ petshop_id: LAVAPET_AUTH_STATE.selectedPetshopId, data, bloqueado }),
+    });
+    const cfg = obterConfig();
+    cfg.bloqueios = resposta.bloqueios;
+    salvarConfig(cfg);
+    renderizarBloqueiosConfig();
+    return true;
+  } catch (err) {
+    alert(`A data não foi ${bloqueado ? 'bloqueada' : 'liberada'}: ${err.message}`);
+    return false;
+  }
+}
+
+// Versões antigas guardavam as folgas só neste navegador: envia uma vez ao servidor.
+async function migrarBloqueiosLocais() {
+  if (!podeAdministrar()) return;
+  try {
+    const antigos = JSON.parse(localStorage.getItem(LAVAPET_BLOQUEIOS_KEY) || 'null');
+    for (const data of antigos?.datas || []) {
+      if (!(await gravarBloqueio(data, true))) return;
+    }
+    localStorage.removeItem(LAVAPET_BLOQUEIOS_KEY);
+  } catch (e) {
+    console.warn('Folgas antigas não migradas:', e);
+  }
 }
 
 // Salvar todas as configurações do formulário
@@ -978,6 +1094,8 @@ async function salvarConfiguracoesEmpresa(e) {
   cfg.slogan = document.getElementById('confSlogan').value.trim();
   cfg.whatsapp = document.getElementById('confWhatsapp').value.trim();
   cfg.corPrimaria = document.getElementById('confCor').value;
+  cfg.diasFechados = [...document.querySelectorAll('.conf-dia-fechado:checked')].map(el => Number(el.value));
+  cfg.capacidade = Number(document.getElementById('confCapacidade').value) || 1;
   cfg.horarios = document.getElementById('confHorarios').value
     .split(',')
     .map(h => h.trim())
@@ -1003,20 +1121,20 @@ async function salvarConfiguracoesEmpresa(e) {
   if (cfg.servicos.length === 0) cfg.servicos = JSON.parse(JSON.stringify(CONFIG_PADRAO.servicos));
 
   cfg.configurado = true;
-  salvarConfig(cfg);
-
-  if (LAVAPET_AUTH_STATE.token && LAVAPET_AUTH_STATE.selectedPetshopId) {
-    try {
-      await apiFetch('/config', {
-        method: 'POST',
-        body: JSON.stringify({ petshop_id: LAVAPET_AUTH_STATE.selectedPetshopId, config: cfg }),
-      });
-    } catch (err) {
-      console.error('Erro ao persistir configuração no backend:', err);
-    }
+  let gravada = cfg;
+  try {
+    const resposta = await apiFetch('/config', {
+      method: 'POST',
+      body: JSON.stringify({ petshop_id: LAVAPET_AUTH_STATE.selectedPetshopId, config: cfg }),
+    });
+    gravada = resposta.config;
+  } catch (err) {
+    alert(`A configuração não foi salva: ${err.message}`);
+    return;
   }
+  salvarConfig(gravada);
 
-  aplicarIdentidadeVisual(cfg);
+  aplicarIdentidadeVisual(gravada);
   fecharConfiguracoes();
   carregarAgendamentosReais();
 }
@@ -1026,7 +1144,7 @@ function exportarBackup() {
   const dados = {
     exportadoEm: new Date().toISOString(),
     config: obterConfig(),
-    agendamentos: JSON.parse(localStorage.getItem('lavapet_real_appointments') || '[]'),
+    agendamentos: agendamentosReais,
     bloqueios: obterBloqueios()
   };
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });

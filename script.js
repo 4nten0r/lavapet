@@ -3,12 +3,13 @@
 // ===================================================
 
 let tutorDados = { nome: '', telefone: '' };
-let petDados = { nome: '', raca: '', servico: 'Banho e Tosa', preco: 90 };
+let petDados = { nome: '', raca: '', servico: '', preco: 0 };
 let horariosOcupados = [];
 let horarioSelecionado = "";
 let dataSelecionada = "";
 let lampOn = true; // true = Luz Acesa (Modo Claro) | false = Luz Apagada (Modo Escuro)
 let ultimoAgendamento = null;
+let tentativaReserva = null; // { chave, id }: reenviar a mesma reserva não cria outra
 
 // ===================================================
 //   1. UTILITÁRIOS DE DATA LOCAL & SINTETIZADOR DE ÁUDIO
@@ -442,8 +443,13 @@ function reagirNomePet(nome) {
   }
 }
 
-function selecionarServico(nome, preco, elemento) {
+function selecionarServico(indice, elemento) {
+  const servico = obterConfig().servicos[indice];
+  if (!servico) return;
+  const { nome, preco } = servico;
   somPopSuave();
+  // A duração muda os horários possíveis.
+  if (petDados.servico !== nome) horarioSelecionado = "";
   petDados.servico = nome;
   petDados.preco = preco;
   mostrarErro('servicosContainer', 'errPetServico', false);
@@ -563,9 +569,7 @@ function gerarPilulasDias() {
       const dateInput = document.getElementById('date');
       if (dateInput) dateInput.value = dataIso;
 
-      gerarPilulasDias();
-      gerarHorarios();
-      atualizarTextoResumo();
+      trocarDia();
     };
 
     container.appendChild(pilula);
@@ -576,9 +580,16 @@ function aoMudarDataManual(novaData) {
   if (!novaData) return;
   somPopSuave();
   dataSelecionada = novaData;
+  trocarDia();
+}
+
+function trocarDia() {
+  horarioSelecionado = "";
+  horariosOcupados = [];
   gerarPilulasDias();
   gerarHorarios();
   atualizarTextoResumo();
+  sincronizarHorariosAssincrono();
 }
 
 function gerarHorarios() {
@@ -668,36 +679,28 @@ function atualizarTextoResumo() {
 }
 
 async function sincronizarHorariosAssincrono() {
+  // Horários ocupados vêm do backend, já considerando a duração do serviço.
+  const dataISO = dataSelecionada || getHojeLocalString();
+  const servico = petDados.servico;
+  const controllerSaaS = new AbortController();
+  const timeoutSaaS = setTimeout(() => controllerSaaS.abort(), 8000);
   try {
-    const locais = JSON.parse(localStorage.getItem('lavapet_real_appointments') || '[]');
-    locais.forEach(l => {
-      if (l.data && l.hora) {
-        const itemStr = `${l.data} ${l.hora}`;
-        if (!horariosOcupados.includes(itemStr)) {
-          horariosOcupados.push(itemStr);
-        }
-      }
-    });
-    gerarHorarios();
-  } catch (e) {}
-
-  // MODO 1 CLIENTE: horários ocupados vêm do backend próprio.
-  try {
-    const base = obterSaasBase();
-    const dataISO = dataSelecionada || getHojeLocalString();
-    const controllerSaaS = new AbortController();
-    const timeoutSaaS = setTimeout(() => controllerSaaS.abort(), 2500);
-    const res = await fetch(`${base}/public/slots?data=${encodeURIComponent(dataISO)}`, { signal: controllerSaaS.signal });
-    clearTimeout(timeoutSaaS);
+    const query = new URLSearchParams({ data: dataISO, servico });
+    const res = await fetch(`${obterSaasBase()}/public/slots?${query}`, { signal: controllerSaaS.signal });
     if (res.ok) {
       const payload = await res.json();
-      (payload.ocupados || []).forEach(hora => {
-        const itemStr = `${payload.data || dataISO} ${hora}`;
-        if (!horariosOcupados.includes(itemStr)) horariosOcupados.push(itemStr);
-      });
+      // Resposta atrasada de outro dia ou serviço não pode sobrescrever a tela atual.
+      if (dataISO !== dataSelecionada || servico !== petDados.servico) return;
+      horariosOcupados = (payload.ocupados || []).map(hora => `${dataISO} ${hora}`);
+      if (horariosOcupados.includes(`${dataISO} ${horarioSelecionado}`)) horarioSelecionado = "";
       gerarHorarios();
+      atualizarTextoResumo();
     }
-  } catch (e) {}
+  } catch (e) {
+    // Sem resposta: a reserva só é confirmada pelo servidor, em finalizar().
+  } finally {
+    clearTimeout(timeoutSaaS);
+  }
 
   // Fallback legado: Google Sheets (só se configurado).
 
@@ -786,47 +789,14 @@ async function finalizar() {
   animarOrbitaSlot(document.getElementById('orbitBtn'), { duracao: 900, raio: 12 });
 
   try {
-    const codigoReserva = "#PET-" + Math.floor(1000 + Math.random() * 9000);
     let nomeFormatadoPet = petDados.nome + (petDados.raca ? ` (${petDados.raca})` : "");
     let nomeCliente = tutorDados.nome + " / " + tutorDados.telefone;
 
-    // MODO 1 CLIENTE: reserva com trava anti-conflito no backend próprio.
-    let codigoFinal = codigoReserva;
-    try {
-      const base = obterSaasBase();
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(`${base}/public/appointments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          pet: petDados.nome,
-          raca: petDados.raca,
-          tutor: tutorDados.nome,
-          telefone: tutorDados.telefone,
-          servico: petDados.servico,
-          preco: petDados.preco || 90,
-          data: dataFinal,
-          hora: horarioSelecionado,
-          codigo: codigoReserva
-        })
-      });
-      clearTimeout(timeoutId);
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        definirStatusLampada('erro');
-        alert(payload.error || 'Este horário acabou de ser ocupado. Escolha outro.');
-        gerarHorarios();
-        return;
-      }
-      if (payload.appointment && payload.appointment.codigo) codigoFinal = payload.appointment.codigo;
-    } catch (e) {
-      // Sem backend alcançável: segue com confirmação local (modo offline).
-      definirStatusLampada('erro');
-    }
-
-    const codigoReservaFinal = codigoFinal;
+    // Só existe comprovante se o servidor gravou a reserva.
+    const reserva = await reservarNoServidor(dataFinal);
+    if (!reserva) return;
+    const codigoReservaFinal = reserva.codigo;
+    petDados.preco = reserva.preco;
 
     const apiUrl = obterApiUrl();
     if (apiUrl) fetch(apiUrl, {
@@ -844,14 +814,14 @@ async function finalizar() {
     }).catch(() => {});
 
     const novoAgendamentoReal = {
-      id: Date.now(),
+      id: reserva.id,
       codigo: codigoReservaFinal,
       pet: petDados.nome,
       raca: petDados.raca || "Não informada",
       tutor: tutorDados.nome,
       telefone: tutorDados.telefone,
       servico: petDados.servico,
-      preco: petDados.preco || 90,
+      preco: petDados.preco,
       data: dataFinal,
       hora: horarioSelecionado,
       status: 'Confirmado',
@@ -862,16 +832,12 @@ async function finalizar() {
 
     ultimoAgendamento = novoAgendamentoReal;
 
-    const existentes = JSON.parse(localStorage.getItem('lavapet_real_appointments') || '[]');
-    existentes.push(novoAgendamentoReal);
-    localStorage.setItem('lavapet_real_appointments', JSON.stringify(existentes));
-
     const partes = dataFinal.split('-');
     const dataFormatada = `${partes[2]}/${partes[1]}`;
 
     document.getElementById('cPet').innerText = petDados.nome + (petDados.raca ? ` (${petDados.raca})` : '');
     document.getElementById('cCodigo').innerText = codigoReservaFinal;
-    document.getElementById('cServico').innerText = `${petDados.servico} (R$ ${petDados.preco || 90})`;
+    document.getElementById('cServico').innerText = `${petDados.servico} (R$ ${petDados.preco})`;
     document.getElementById('cDataHora').innerText = `${dataFormatada} às ${horarioSelecionado}`;
     
     // Nome da empresa + resumo de Pix (sinal de reserva)
@@ -880,11 +846,11 @@ async function finalizar() {
     const boxPix = document.getElementById('boxPixSinal');
     if (boxPix) {
       if (cfg.pix.chave) {
-        const sinal = Math.round((petDados.preco || 90) * (cfg.pix.sinal / 100) * 100) / 100;
+        const sinal = Math.round(petDados.preco * (cfg.pix.sinal / 100) * 100) / 100;
         boxPix.innerHTML = `
           <p class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Sinal de reserva (Pix)</p>
-          <p class="text-xs text-slate-700 font-semibold">R$ ${sinal} para ${cfg.pix.nome || cfg.nome}</p>
-          <p class="text-[11px] font-mono font-bold mt-0.5 break-all" style="color: var(--lavapet-wine);">${cfg.pix.chave}</p>
+          <p class="text-xs text-slate-700 font-semibold">R$ ${sinal} para ${escaparHtml(cfg.pix.nome || cfg.nome)}</p>
+          <p class="text-[11px] font-mono font-bold mt-0.5 break-all" style="color: var(--lavapet-wine);">${escaparHtml(cfg.pix.chave)}</p>
           <button onclick="copiarChavePix()" class="lp-btn-wine mt-1.5 text-[10px] px-2.5 py-1">Copiar chave</button>`;
         boxPix.classList.remove('hidden');
       } else {
@@ -907,6 +873,59 @@ async function finalizar() {
     btnFinalizar.innerHTML = textoOriginal;
     btnFinalizar.disabled = false;
   }
+}
+
+// Devolve a reserva gravada, ou null depois de avisar o cliente do motivo.
+async function reservarNoServidor(data) {
+  const chave = [data, horarioSelecionado, petDados.servico, petDados.nome, tutorDados.telefone].join('|');
+  if (!tentativaReserva || tentativaReserva.chave !== chave) {
+    const aleatorio = crypto.getRandomValues(new Uint32Array(4));
+    tentativaReserva = { chave, id: Array.from(aleatorio, n => n.toString(16).padStart(8, '0')).join('') };
+  }
+
+  const naoConfirmado = 'Não conseguimos confirmar com a loja. Sua reserva ainda NÃO está garantida. '
+    + 'Verifique a internet e toque em Confirmar de novo, ou fale com a loja pelo WhatsApp.';
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+  let res, payload;
+  try {
+    res = await fetch(`${obterSaasBase()}/public/appointments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        pet: petDados.nome,
+        raca: petDados.raca,
+        tutor: tutorDados.nome,
+        telefone: tutorDados.telefone,
+        servico: petDados.servico,
+        data,
+        hora: horarioSelecionado,
+        request_id: tentativaReserva.id
+      })
+    });
+    payload = await res.json();
+  } catch (e) {
+    payload = null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (res && res.ok && payload && payload.appointment) {
+    tentativaReserva = null;
+    return payload.appointment;
+  }
+
+  definirStatusLampada('erro');
+  const recusado = res && (res.status === 400 || res.status === 409) && payload && payload.error;
+  alert(recusado ? payload.error : naoConfirmado);
+  if (recusado) {
+    horarioSelecionado = "";
+    gerarHorarios();
+    atualizarTextoResumo();
+    sincronizarHorariosAssincrono();
+  }
+  return null;
 }
 
 function compartilharWhatsApp() {
@@ -934,8 +953,9 @@ function copiarChavePix() {
 }
 
 function novoAgendamentoCliente() {
-  petDados = { nome: '', raca: '', servico: 'Banho e Tosa', preco: 90 };
+  petDados = { nome: '', raca: '', servico: '', preco: 0 };
   horarioSelecionado = "";
+  renderizarServicosPortal();
   document.getElementById('petNome').value = '';
   document.getElementById('petRaca').value = '';
   definirStatusLampada('');
@@ -982,17 +1002,17 @@ function renderizarServicosPortal() {
   if (!container) return;
   const iniciais = ['BANHO', 'TOSA', 'COMBO'];
   container.innerHTML = cfg.servicos.map((s, i) => `
-    <div onclick="selecionarServico('${s.nome.replace(/'/g, "\\'")}', ${s.preco}, this)" role="radio" aria-checked="false" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarServico('${s.nome.replace(/'/g, "\\'")}', ${s.preco}, this)}" class="servico-card card-touch p-3.5 rounded-2xl bg-white flex items-center justify-between cursor-pointer relative overflow-hidden group" style="border: 1px solid var(--lavapet-line);">
+    <div onclick="selecionarServico(${i}, this)" role="radio" aria-checked="false" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarServico(${i}, this)}" class="servico-card card-touch p-3.5 rounded-2xl bg-white flex items-center justify-between cursor-pointer relative overflow-hidden group" style="border: 1px solid var(--lavapet-line);">
       <div class="flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl flex items-center justify-center text-[9px] font-black shadow-inner group-hover:scale-110 transition-transform" style="background: var(--lavapet-rose); color: var(--lavapet-wine);">
           ${iniciais[i % iniciais.length]}
         </div>
         <div>
-          <p class="font-extrabold text-slate-800 text-xs">${s.nome}</p>
-          <p class="text-slate-400 text-[10px]">${s.descricao || ''}${s.duracao ? ` - ${s.duracao} min` : ''}</p>
+          <p class="font-extrabold text-slate-800 text-xs">${escaparHtml(s.nome)}</p>
+          <p class="text-slate-400 text-[10px]">${escaparHtml(s.descricao)}${s.duracao ? ` - ${Number(s.duracao)} min` : ''}</p>
         </div>
       </div>
-      <span class="text-xs font-black px-2.5 py-1 rounded-full whitespace-nowrap lp-chip">R$ ${s.preco}</span>
+      <span class="text-xs font-black px-2.5 py-1 rounded-full whitespace-nowrap lp-chip">R$ ${Number(s.preco)}</span>
     </div>`).join('');
 }
 
