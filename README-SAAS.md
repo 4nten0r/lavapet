@@ -1,15 +1,15 @@
 # Lava Pet SaaS
 
 ## Objetivo
-Atender vários petshops no mesmo sistema, cada um com seu endereço de
-agendamento, sua configuração e sua agenda, todos no mesmo backend (`server.py`).
+Agenda online de **um petshop**: portal do cliente, painel do gestor e API no mesmo backend (`server.py`).
 
-## Endereço de cada loja
-- Cada loja abre em `https://seu-dominio/<endereço>`, por exemplo `/patinhas`.
-- Com uma única loja, `/` também abre o portal dela. **Com duas ou mais, `/` leva à landing**: divulgue sempre o link completo.
-- O super admin cria lojas e muda endereços em **Config**. Mudar o endereço invalida links e QR codes antigos.
-- A loja nova só abre para clientes depois que a configuração for salva pela primeira vez.
-- Nova loja: Config > Criar loja, revisar e salvar serviços e preços, cadastrar o administrador, enviar o link.
+- `/` abre o portal do cliente e `/admin`, o painel.
+- O portal só abre para clientes depois que a configuração for salva pela primeira vez.
+
+### Vários petshops (opcional)
+`MULTI_LOJA=1` libera a criação de lojas em **Config**, cada uma com endereço próprio (`/patinhas`), configuração e
+agenda. Com duas ou mais, `/` leva à landing, então divulgue sempre o link completo. Mudar o endereço invalida links
+e QR codes antigos.
 
 ## Como executar
 
@@ -169,7 +169,27 @@ Atualiza status ou remove um agendamento existente.
 - Agendamentos manuais e alterações de status são enviados para o backend.
 - `localStorage` ainda pode conter dados de compatibilidade da interface antiga, mas não é usado para validar autenticação, senha ou autorização de tenant.
 
-## Produção na Vercel
+## Produção gratuita: Render + Neon
+O Render roda o `server.py` e o Neon guarda os dados, porque o disco do plano grátis é apagado a cada pausa.
+
+1. **Banco:** crie um projeto em neon.com, região **AWS US East (N. Virginia)**, e copie a *connection string* com
+   pooling (o host contém `-pooler`).
+2. **Servidor:** no Render, New > Blueprint, escolha este repositório. O `render.yaml` já traz a configuração.
+3. Preencha `DATABASE_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` (8+ caracteres) e `DEFAULT_PETSHOP_NAME`. O `JWT_SECRET`
+   é gerado sozinho.
+4. Abra `https://<nome>.onrender.com/admin`, entre, abra **Config**, revise e salve.
+5. Faça uma reserva de teste em `/` e confira na agenda.
+
+Limites do plano grátis:
+- Após 15 minutos sem acesso o servidor pausa, e o próximo visitante espera cerca de 1 minuto. Com o painel aberto,
+  ele não pausa.
+- O próprio Render não recomenda o plano grátis para produção.
+- O Neon grátis só recupera dados das últimas 6 horas. Baixe o backup em **Config > Exportar Backup** toda semana.
+  O arquivo tem nome e telefone de clientes: guarde em local restrito. Não há botão para restaurar; a volta é manual.
+- O Neon grátis dá 100 horas de computação (CU-h) por mês. O painel consulta a agenda a cada 30 segundos e mantém o
+  banco ativo: feche-o fora do expediente. Se a cota acabar, a agenda para até o mês seguinte.
+
+## Produção na Vercel (exige plano pago para uso comercial)
 O `server.py` roda como função Python em São Paulo (`gru1`) e entrega páginas e API no mesmo domínio.
 Os dados ficam em Postgres, porque o disco da Vercel é temporário. Sem `DATABASE_URL`, o servidor não sobe lá.
 

@@ -1,0 +1,22 @@
+# Hospedagem gratuita no Render, com os dados no Neon. Passo a passo no README-SAAS.md.
+services:
+  - type: web
+    name: lavapet
+    runtime: python
+    plan: free
+    region: virginia # perto do Neon em AWS US East (N. Virginia)
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      # O Render pergunta estes valores na criação. Nunca os escreva aqui.
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DEFAULT_PETSHOP_NAME
+        sync: false

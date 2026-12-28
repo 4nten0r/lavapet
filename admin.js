@@ -23,6 +23,7 @@ const LAVAPET_AUTH_STATE = {
   token: null,
   user: null,
   petshops: [],
+  multiLoja: false,
   selectedPetshopId: null,
 };
 
@@ -105,6 +106,7 @@ async function carregarPetshopsDisponiveis() {
   try {
     const data = await apiFetch('/petshops');
     LAVAPET_AUTH_STATE.petshops = data.petshops || [];
+    LAVAPET_AUTH_STATE.multiLoja = Boolean(data.multi_loja);
     const selected = LAVAPET_AUTH_STATE.user?.selected_petshop_id || LAVAPET_AUTH_STATE.petshops[0]?.id || null;
     LAVAPET_AUTH_STATE.selectedPetshopId = selected;
     renderizarSeletorPetshop();
@@ -117,7 +119,7 @@ function renderizarSeletorPetshop() {
   const container = document.getElementById('petshopSelectorWrap');
   if (!container) return;
 
-  if (!LAVAPET_AUTH_STATE.petshops.length) {
+  if (!LAVAPET_AUTH_STATE.multiLoja || !LAVAPET_AUTH_STATE.petshops.length) {
     container.innerHTML = '';
     return;
   }
@@ -959,7 +961,9 @@ function fecharConfiguracoes() {
 
 function linkDaLoja() {
   const loja = LAVAPET_AUTH_STATE.petshops.find(p => p.id === LAVAPET_AUTH_STATE.selectedPetshopId);
-  return loja ? new URL(loja.slug, location.href.split(/[?#]/)[0]).href : '';
+  if (!loja) return '';
+  // Com uma loja só, o link é o próprio site.
+  return new URL(LAVAPET_AUTH_STATE.multiLoja ? loja.slug : '.', location.href.split(/[?#]/)[0]).href;
 }
 
 function renderizarEnderecoLoja() {
@@ -967,7 +971,8 @@ function renderizarEnderecoLoja() {
   link.href = linkDaLoja();
   link.innerText = linkDaLoja();
   document.getElementById('avisoLojaFechada').classList.toggle('hidden', obterConfig().configurado);
-  document.getElementById('areaSuperAdmin').classList.toggle('hidden', LAVAPET_AUTH_STATE.user?.role !== 'super_admin');
+  document.getElementById('areaSuperAdmin').classList.toggle('hidden',
+    !LAVAPET_AUTH_STATE.multiLoja || LAVAPET_AUTH_STATE.user?.role !== 'super_admin');
 }
 
 function msgEndereco(texto) {

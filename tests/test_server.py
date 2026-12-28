@@ -22,6 +22,8 @@ AMBIENTE = {
     "CORS_ORIGINS": "",
     "TRUST_PROXY": "",
     "VERCEL": "",
+    "RENDER": "",
+    "MULTI_LOJA": "",
     "DATABASE_URL": os.getenv("TEST_DATABASE_URL", ""),
 }
 if AMBIENTE["DATABASE_URL"] and not AMBIENTE["DATABASE_URL"].split("?")[0].endswith("_teste"):
@@ -41,7 +43,10 @@ def dia_util(semanas=1):
 
 
 class Base(unittest.TestCase):
+    multi_loja = False
+
     def setUp(self):
+        server.MULTI_LOJA = self.multi_loja
         if server.DATABASE_URL:
             conn = server.get_db()
             conn.execute("DROP TABLE IF EXISTS appointments, petshop_settings, users, petshops, login_falhas, reservas_recentes")
@@ -81,7 +86,7 @@ class Seguranca(Base):
         for caminho in ("saas.db", ".env", ".env.example", "server.py", ".git/config", "tests/test_server.py",
                         "README.md", "../server.py", "%2e%2e/server.py", "api/nada"):
             self.assertEqual(self.c.get("/" + caminho).status_code, 404, caminho)
-        for caminho in ("", "admin", "gestor", "agendar", "sobre", "privacidade", "script.js", "admin.js",
+        for caminho in ("", "admin", "gestor", "agendar", "privacidade", "script.js", "admin.js",
                         "config.js", "api-config.js", "orbit.css", "preview.html"):
             with self.c.get("/" + caminho) as r:
                 self.assertEqual(r.status_code, 200, caminho)
@@ -92,11 +97,30 @@ class Seguranca(Base):
                                env={**os.environ, "JWT_SECRET": segredo})
             self.assertNotEqual(r.returncode, 0, segredo)
 
-    def test_na_vercel_exige_postgres(self):
-        r = subprocess.run([sys.executable, "-c", "import server"], cwd=RAIZ, capture_output=True, text=True,
-                           env={**os.environ, "VERCEL": "1", "DATABASE_URL": ""})
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("DATABASE_URL", r.stderr)
+    def test_disco_temporario_exige_postgres(self):
+        for hospedagem in ("VERCEL", "RENDER"):
+            r = subprocess.run([sys.executable, "-c", "import server"], cwd=RAIZ, capture_output=True, text=True,
+                               env={**os.environ, hospedagem: "1", "DATABASE_URL": ""})
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("DATABASE_URL", r.stderr)
+
+    def test_ip_do_visitante_no_render(self):
+        visto = []
+        wsgi = server.ip_pela_cloudflare(lambda environ, _: visto.append(environ["REMOTE_ADDR"]))
+        for cabecalho in ("203.0.113.7", "lixo", None):
+            environ = {"REMOTE_ADDR": "10.0.0.1", "HTTP_X_FORWARDED_FOR": "6.6.6.6"}
+            if cabecalho:
+                environ["HTTP_CF_CONNECTING_IP"] = cabecalho
+            wsgi(environ, None)
+        self.assertEqual(visto, ["203.0.113.7", "10.0.0.1", "10.0.0.1"])
+
+    def test_loja_unica(self):
+        r = self.c.get("/api/petshops", headers=self.admin).json
+        self.assertEqual((len(r["petshops"]), r["multi_loja"]), (1, False))
+        nova = {"name": "Outra", "slug": "outra"}
+        self.assertEqual(self.c.post("/api/petshops", headers=self.admin, json=nova).status_code, 403)
+        self.assertEqual(self.c.get("/sobre").headers["Location"], "/")
+        self.assertEqual(self.reservar().status_code, 201)
 
     def test_nao_cria_admin_com_senha_padrao(self):
         for senha in ("", "123456", "troque-por-uma-senha-forte"):
@@ -119,6 +143,7 @@ class Seguranca(Base):
         self.assertEqual(self.c.get(f"/api/users?petshop_id={loja}", headers=f).status_code, 403)
 
     def test_admin_de_loja_nao_acessa_outra(self):
+        server.MULTI_LOJA = True
         outra = self.c.post("/api/petshops", headers=self.admin, json={"name": "Outra", "slug": "outra"}).json["petshop"]["id"]
         self.c.post("/api/users", headers=self.admin, json={
             "name": "A", "email": "a@teste.local", "password": "senha-loja", "role": "admin_petshop"})
@@ -297,6 +322,8 @@ class Agenda(Base):
 
 
 class VariasLojas(Base):
+    multi_loja = True
+
     def setUp(self):
         super().setUp()
         self.a = self.c.get("/api/me", headers=self.admin).json["petshops"][0]

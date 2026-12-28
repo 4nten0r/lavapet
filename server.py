@@ -27,9 +27,12 @@ DB_PATH = Path(os.getenv("DB_PATH") or BASE_DIR / "saas.db")
 # Com DATABASE_URL usa Postgres (produção); sem ela, o arquivo SQLite (uso local).
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 NA_VERCEL = bool(os.getenv("VERCEL"))
+NO_RENDER = bool(os.getenv("RENDER"))
+# Desligado, o sistema atende um petshop só e não deixa criar outros.
+MULTI_LOJA = os.getenv("MULTI_LOJA") == "1"
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
-APP_PORT = int(os.getenv("APP_PORT", "5000"))
+APP_PORT = int(os.getenv("APP_PORT") or os.getenv("PORT") or "5000")
 APP_TIMEZONE = ZoneInfo(os.getenv("APP_TIMEZONE", "America/Sao_Paulo"))
 DEFAULT_ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").strip().lower()
 DEFAULT_ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
@@ -74,12 +77,30 @@ if len(JWT_SECRET) < 32 or JWT_SECRET.startswith("troque-por"):
         "e grave no arquivo .env."
     )
 
-if NA_VERCEL and not DATABASE_URL:
-    sys.exit("DATABASE_URL ausente. Na Vercel o disco é temporário: sem Postgres as reservas seriam perdidas.")
+if (NA_VERCEL or NO_RENDER) and not DATABASE_URL:
+    sys.exit("DATABASE_URL ausente. Nesta hospedagem o disco é temporário: sem Postgres as reservas seriam perdidas.")
 
 app = Flask(__name__, static_folder=None)
 
-if NA_VERCEL or os.getenv("TRUST_PROXY") == "1":
+
+def ip_pela_cloudflare(wsgi_app):
+    """O Render fica atrás da Cloudflare, que preenche este cabeçalho e descarta o enviado pelo visitante.
+
+    X-Forwarded-For não serve lá: o Render só acrescenta valores, então o começo da lista pode ser forjado.
+    """
+    def aplicar(environ, start_response):
+        try:
+            environ["REMOTE_ADDR"] = str(ipaddress.ip_address(environ.get("HTTP_CF_CONNECTING_IP", "").strip()))
+        except ValueError:
+            pass
+        return wsgi_app(environ, start_response)
+
+    return aplicar
+
+
+if NO_RENDER:
+    app.wsgi_app = ip_pela_cloudflare(app.wsgi_app)
+elif NA_VERCEL or os.getenv("TRUST_PROXY") == "1":
     # Atrás de um proxy reverso: usa o IP real do visitante nos limites.
     # A Vercel sobrescreve X-Forwarded-For, então o visitante não consegue forjá-lo.
     from werkzeug.middleware.proxy_fix import ProxyFix
@@ -195,6 +216,10 @@ def gerar_slug(valor):
     if slug in SLUGS_RESERVADOS:
         raise ValueError(f"O endereço '{slug}' é reservado. Escolha outro.")
     return slug
+
+
+def varias_lojas(conn):
+    return MULTI_LOJA or len(conn.execute("SELECT id FROM petshops LIMIT 2").fetchall()) > 1
 
 
 def pode_administrar(user):
@@ -861,11 +886,14 @@ def petshops():
             rows = conn.execute("SELECT * FROM petshops ORDER BY name ASC").fetchall()
         else:
             rows = conn.execute("SELECT * FROM petshops WHERE id = ? ORDER BY name ASC", (user["petshop_id"],)).fetchall()
+        varias = varias_lojas(conn)
         conn.close()
-        return jsonify({"petshops": [dict(row) for row in rows]})
+        return jsonify({"petshops": [dict(row) for row in rows], "multi_loja": varias})
 
     if user["role"] != "super_admin":
         return jsonify({"error": "Apenas super admin pode criar petshop."}), 403
+    if not MULTI_LOJA:
+        return jsonify({"error": "Esta instalação atende uma loja só."}), 403
 
     data = corpo_json()
     name = texto(data.get("name"))
@@ -1269,6 +1297,13 @@ def _serve_portal():
 @app.route("/<path:filename>")
 def _serve_static(filename):
     arquivo = PAGINAS.get(filename, filename)
+    if arquivo == "landing.html":
+        # A página de planos só faz sentido para quem vende o sistema a várias lojas.
+        conn = get_db()
+        varias = varias_lojas(conn)
+        conn.close()
+        if not varias:
+            return redirect("/")
     if arquivo in ARQUIVOS_PUBLICOS:
         return send_from_directory(BASE_DIR, arquivo)
     # Endereço de loja: /patinhas. O portal lê o slug da URL e avisa se a loja não existir.
