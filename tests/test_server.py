@@ -41,6 +41,7 @@ class Base(unittest.TestCase):
         self.c = server.app.test_client()
         self.admin = self.entrar("gestor@teste.local", "senha-de-teste")
         self.dia = dia_util()
+        self.assertEqual(self.configurar().status_code, 200)
 
     def entrar(self, email, senha):
         r = self.c.post("/api/auth/login", json={"email": email, "password": senha})
@@ -254,13 +255,89 @@ class Agenda(Base):
             conn.execute("ALTER TABLE appointments DROP COLUMN request_id")
             conn.execute("INSERT INTO appointments (id, petshop_id, data, hora, pet, tutor, servico) VALUES"
                          " ('antigo', ?, ?, '9:00', 'P', 'T', 'Banho e Tosa')", (loja, self.dia))
-            conn.execute("INSERT INTO petshop_settings (id, petshop_id, config_json) VALUES ('s', ?, ?)",
-                         (loja, '{"nome": "Antiga", "corPrimaria": "ruim", "capacidade": null}'))
+            conn.execute("UPDATE petshop_settings SET config_json = ? WHERE petshop_id = ?",
+                         ('{"configurado": true, "nome": "Antiga", "corPrimaria": "ruim", "capacidade": null}', loja))
         conn.close()
         server._db_pronto = False
         cfg = self.c.get("/api/public/config").json["config"]
         self.assertEqual((cfg["nome"], cfg["corPrimaria"], cfg["capacidade"]), ("Antiga", "#84364c", 1))
         self.assertEqual(self.reservar(hora="10:00").status_code, 409)
+
+
+class VariasLojas(Base):
+    def setUp(self):
+        super().setUp()
+        self.a = self.c.get("/api/me", headers=self.admin).json["petshops"][0]
+        self.b = self.criar("Patinhas & Cia Ação").json["petshop"]
+
+    def criar(self, name, **campos):
+        return self.c.post("/api/petshops", headers=self.admin, json={"name": name, **campos})
+
+    def abrir(self, loja, **campos):
+        cfg = self.c.get(f"/api/config?petshop_id={loja['id']}", headers=self.admin).json["config"]
+        self.c.post("/api/config", headers=self.admin, json={"petshop_id": loja["id"], "config": {**cfg, **campos}})
+
+    def na_loja(self, slug, **campos):
+        return self.c.post(f"/api/public/appointments?loja={slug}", json={
+            "pet": "Rex", "tutor": "T", "telefone": "11900000000", "servico": "Banho",
+            "data": self.dia, "hora": "09:00", **campos})
+
+    def test_cada_loja_tem_agenda_e_config_proprias(self):
+        self.assertEqual((self.a["slug"], self.b["slug"]), ("loja-teste", "patinhas-cia-acao"))
+        self.abrir(self.b, servicos=[{"nome": "Banho", "preco": 77, "duracao": 30}])
+        self.assertEqual(self.na_loja("loja-teste").json["appointment"]["preco"], 50)
+        r = self.na_loja("patinhas-cia-acao")
+        self.assertEqual((r.status_code, r.json["appointment"]["preco"]), (201, 77))
+        for loja in (self.a, self.b):
+            ags = self.c.get(f"/api/appointments?petshop_id={loja['id']}", headers=self.admin).json["appointments"]
+            self.assertEqual([x["petshop_id"] for x in ags], [loja["id"]])
+        self.assertEqual(self.c.get("/api/public/config?loja=PATINHAS-CIA-ACAO").json["config"]["nome"], "Patinhas & Cia Ação")
+
+    def test_sem_loja_nao_adivinha(self):
+        self.abrir(self.b)
+        self.assertEqual(self.reservar().status_code, 400)
+        self.assertEqual(self.c.get("/api/public/config").status_code, 400)
+        self.assertEqual(self.c.get(f"/api/public/slots?data={self.dia}").status_code, 400)
+        self.assertEqual(self.na_loja("nao-existe").status_code, 404)
+
+    def test_loja_nao_configurada_fica_fechada(self):
+        self.assertEqual(self.na_loja(self.b["slug"]).status_code, 403)
+        self.c.post("/api/bloqueios", headers=self.admin, json={"petshop_id": self.b["id"], "data": self.dia})
+        self.assertEqual(self.c.get(f"/api/public/config?loja={self.b['slug']}").status_code, 403)
+        self.abrir(self.b)
+        self.assertEqual(self.c.get(f"/api/public/config?loja={self.b['slug']}").status_code, 200)
+
+    def test_enderecos_invalidos_repetidos_e_mudanca(self):
+        self.assertEqual(self.criar("Outra", slug="patinhas cia ação").status_code, 409)
+        for slug in ("admin", "API", "sobre", "ab", "!!!"):
+            self.assertEqual(self.criar("X", slug=slug).status_code, 400, slug)
+        put = lambda loja, slug, h: self.c.put(f"/api/petshops/{loja}", headers=h, json={"slug": slug}).status_code
+        self.assertEqual(put(self.b["id"], "loja-teste", self.admin), 409)
+        self.assertEqual(put(self.b["id"], "gestor", self.admin), 400)
+        self.assertEqual(put("nada", "abcd", self.admin), 404)
+        self.assertEqual(put(self.a["id"], "invadida", self.funcionario()), 403)
+        self.assertEqual(put(self.a["id"], "nova", self.admin), 200)
+        server._db_pronto = False  # reiniciar não pode recriar a loja inicial
+        self.assertEqual(len(self.c.get("/api/petshops", headers=self.admin).json["petshops"]), 2)
+        self.assertEqual(self.na_loja("nova").status_code, 201)
+
+    def test_paginas(self):
+        def ir(caminho):
+            with self.c.get(caminho) as r:
+                return r.status_code, r.headers.get("Location")
+        self.assertEqual(ir("/patinhas-cia-acao"), (200, None))
+        self.assertEqual(ir("/Patinhas-Cia-Acao/"), (302, "/patinhas-cia-acao"))
+        self.assertEqual(ir("/nao-existe")[0], 404)
+        self.assertEqual(ir("/")[1], "/sobre")
+        self.assertEqual(ir("/%2Fexemplo.com/")[0], 404)
+        self.assertEqual(ir("/api")[0], 404)
+
+    def test_limite_por_conexao_e_de_cada_loja(self):
+        self.abrir(self.a, capacidade=50)
+        self.abrir(self.b)
+        codigos = [self.na_loja("loja-teste", telefone=f"119{i:08d}").status_code for i in range(11)]
+        self.assertEqual(codigos[-2:], [201, 429])
+        self.assertEqual(self.na_loja(self.b["slug"]).status_code, 201)
 
 
 if __name__ == "__main__":

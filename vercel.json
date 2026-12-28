@@ -5,6 +5,8 @@
     { "src": "/agendar", "dest": "/preview.html" },
     { "src": "/sobre", "dest": "/landing.html" },
     { "src": "/privacidade", "dest": "/privacidade.html" },
-    { "src": "/", "dest": "/preview.html" }
+    { "src": "/", "dest": "/preview.html" },
+    { "handle": "filesystem" },
+    { "src": "/[A-Za-z0-9-]+", "dest": "/preview.html" }
   ]
 }

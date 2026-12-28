@@ -436,6 +436,28 @@
       <button onclick="fecharConfiguracoes()" class="text-slate-400 hover:text-white p-1 rounded-lg text-sm" aria-label="Fechar">Fechar</button>
     </div>
 
+    <!-- Endereço público da loja -->
+    <section class="mb-5 space-y-2">
+      <p class="block text-xs font-semibold text-slate-400 ml-1">Link de agendamento desta loja</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <a id="linkLoja" target="_blank" rel="noopener" class="flex-1 text-xs font-bold underline break-all" style="color: var(--lavapet-wine);"></a>
+        <button type="button" onclick="copiarLinkLoja()" class="lp-btn-ghost px-3 py-2 text-xs card-touch">Copiar link</button>
+      </div>
+      <p id="avisoLojaFechada" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-100 text-amber-700 text-xs font-semibold">O link só abre para clientes depois que você revisar serviços e preços e salvar esta configuração.</p>
+      <div id="areaSuperAdmin" class="hidden space-y-2">
+        <form onsubmit="mudarEnderecoLoja(event)" class="flex gap-2">
+          <input type="text" id="novoSlugLoja" required minlength="3" maxlength="40" aria-label="Novo endereço" placeholder="Novo endereço (ex: patinhas)" class="flex-1 glass-input p-3 rounded-xl text-xs outline-none">
+          <button type="submit" class="lp-btn-ghost px-3 py-2 text-xs card-touch">Mudar endereço</button>
+        </form>
+        <form id="formNovaLoja" onsubmit="criarLoja(event)" class="flex flex-wrap gap-2">
+          <input type="text" id="novaLojaNome" required aria-label="Nome da nova loja" placeholder="Nome da nova loja" class="flex-1 glass-input p-3 rounded-xl text-xs outline-none">
+          <input type="text" id="novaLojaSlug" maxlength="40" aria-label="Endereço da nova loja" placeholder="Endereço (opcional)" class="flex-1 glass-input p-3 rounded-xl text-xs outline-none">
+          <button type="submit" class="lp-btn-wine px-3 py-2 text-xs card-touch">Criar loja</button>
+        </form>
+      </div>
+      <p id="msgEnderecoLoja" role="status" class="text-xs font-semibold text-slate-500"></p>
+    </section>
+
     <form onsubmit="salvarConfiguracoesEmpresa(event)" class="space-y-5">
       <!-- Identidade -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">

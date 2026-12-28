@@ -1,4 +1,4 @@
-// Configuração pública da instalação atual — MODO 1 CLIENTE.
+// Configuração pública da instalação atual.
 // Backend próprio (server.py) na mesma origem; planilha legada desativada.
 // Não coloque credenciais de serviços privados neste arquivo.
 window.LAVAPET_SAAS_URL = '';

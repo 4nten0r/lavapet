@@ -1,12 +1,17 @@
-# Lava Pet SaaS — MODO 1 CLIENTE (single-tenant)
+# Lava Pet SaaS
 
 ## Objetivo
-Rodar o Lava Pet para **um único petshop**, com portal do cliente e painel
-do gestor falando com o mesmo backend (`server.py`), sem Google Sheets e
-sem complicação multi-tenant no dia a dia. O seletor de petshop continua
-existindo, mas com 1 loja ele seleciona sozinho.
+Atender vários petshops no mesmo sistema, cada um com seu endereço de
+agendamento, sua configuração e sua agenda, todos no mesmo backend (`server.py`).
 
-## Como executar (seu caso: 1 cliente)
+## Endereço de cada loja
+- Cada loja abre em `https://seu-dominio/<endereço>`, por exemplo `/patinhas`.
+- Com uma única loja, `/` também abre o portal dela. **Com duas ou mais, `/` leva à landing**: divulgue sempre o link completo.
+- O super admin cria lojas e muda endereços em **Config**. Mudar o endereço invalida links e QR codes antigos.
+- A loja nova só abre para clientes depois que a configuração for salva pela primeira vez.
+- Nova loja: Config > Criar loja, revisar e salvar serviços e preços, cadastrar o administrador, enviar o link.
+
+## Como executar
 
 1. Crie o `.env` a partir do exemplo:
 ```bash
@@ -40,9 +45,10 @@ Não precisa de `python -m http.server` separado nem de planilha. Deixe
 `api-config.js` com `LAVAPET_SAAS_URL = ''` (mesma origem) e
 `LAVAPET_API_URL = ''` (planilha desativada).
 
-## Endpoints usados no modo 1 cliente
+## Endpoints públicos (portal, sem login)
 
-### Públicos (portal, sem login)
+Todos recebem `?loja=<endereço>`. Sem ele, só respondem se houver uma única loja.
+
 - `GET /api/public/config` — configuração oficial da loja.
 - `GET /api/public/slots?data=AAAA-MM-DD&servico=Banho` — horários livres e indisponíveis, considerando a duração do serviço.
 - `POST /api/public/appointments` — cria reserva com trava anti-conflito
@@ -96,7 +102,10 @@ Body:
 Lista petshops acessíveis ao usuário autenticado.
 
 ### POST /api/petshops
-Cria um novo petshop (apenas `super_admin`).
+Cria um novo petshop (apenas `super_admin`): `{"name": "Patinhas", "slug": "patinhas"}`. Sem `slug`, ele sai do nome.
+
+### PUT /api/petshops/<id>
+Muda o endereço: `{"slug": "novo-endereco"}` (apenas `super_admin`).
 
 ### GET /api/users
 Lista usuários por petshop.

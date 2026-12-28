@@ -388,9 +388,9 @@ function validarLogin() {
   if (!hasError) {
     tutorDados.nome = nome;
     tutorDados.telefone = telefone;
-    localStorage.setItem('lavapet_user', JSON.stringify(tutorDados));
+    localStorage.setItem(chaveDaLoja('lavapet_user'), JSON.stringify(tutorDados));
     // Registro de consentimento (LGPD)
-    localStorage.setItem('lavapet_consentimento', JSON.stringify({
+    localStorage.setItem(chaveDaLoja('lavapet_consentimento'), JSON.stringify({
       aceito: true,
       dataHora: new Date().toISOString(),
       telefone: telefone
@@ -400,7 +400,7 @@ function validarLogin() {
 }
 
 function limparSessao() {
-  localStorage.removeItem('lavapet_user');
+  localStorage.removeItem(chaveDaLoja('lavapet_user'));
   document.getElementById('tutorNome').value = '';
   document.getElementById('tutorTelefone').value = '';
   document.getElementById('welcomeTitle').innerText = "Seja bem-vindo!";
@@ -409,7 +409,7 @@ function limparSessao() {
 }
 
 function checarSessao() {
-  const user = localStorage.getItem('lavapet_user');
+  const user = localStorage.getItem(chaveDaLoja('lavapet_user'));
   if (user) {
     try {
       tutorDados = JSON.parse(user);
@@ -685,8 +685,7 @@ async function sincronizarHorariosAssincrono() {
   const controllerSaaS = new AbortController();
   const timeoutSaaS = setTimeout(() => controllerSaaS.abort(), 8000);
   try {
-    const query = new URLSearchParams({ data: dataISO, servico });
-    const res = await fetch(`${obterSaasBase()}/public/slots?${query}`, { signal: controllerSaaS.signal });
+    const res = await fetch(urlPublica('slots', { data: dataISO, servico }), { signal: controllerSaaS.signal });
     if (res.ok) {
       const payload = await res.json();
       // Resposta atrasada de outro dia ou serviço não pode sobrescrever a tela atual.
@@ -889,7 +888,7 @@ async function reservarNoServidor(data) {
   const timeoutId = setTimeout(() => controller.abort(), 12000);
   let res, payload;
   try {
-    res = await fetch(`${obterSaasBase()}/public/appointments`, {
+    res = await fetch(urlPublica('appointments'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
@@ -992,8 +991,11 @@ function aplicarIdentidadePortal() {
   const cfg = obterConfig();
   document.querySelectorAll('[data-empresa-nome]').forEach(el => el.innerText = cfg.nome);
   document.querySelectorAll('[data-empresa-slogan]').forEach(el => el.innerText = cfg.slogan);
-  const r = document.documentElement.style;
-  r.setProperty('--brand', cfg.corPrimaria);
+  document.title = `${cfg.nome} - Agendamento online`;
+  aplicarCorDaMarca(cfg.corPrimaria);
+  if (LAVAPET_LOJA) {
+    document.querySelectorAll('a[href^="privacidade.html"]').forEach(a => { a.href = `privacidade.html?loja=${LAVAPET_LOJA}`; });
+  }
 }
 
 // Renderizar cards de serviço a partir da configuração da empresa
@@ -1019,27 +1021,47 @@ function renderizarServicosPortal() {
 
 
 // ===================================================
-//   11. INICIALIZAÇÃO DA APLICAÇÃO (MODO 1 CLIENTE)
+//   11. INICIALIZAÇÃO DA APLICAÇÃO
 //   Config oficial vem do backend; portal reflete o painel.
 // ===================================================
+// Busca a configuração oficial. Devolve false quando não há loja para mostrar.
+async function carregarLoja() {
+  let res, payload;
+  try {
+    res = await fetch(urlPublica('config'));
+    payload = await res.json();
+  } catch (e) {
+    payload = null;
+  }
+  if (res && res.ok && payload && payload.config) {
+    salvarConfig(payload.config);
+    return true;
+  }
+  if (res && payload && payload.error) {
+    if (!LAVAPET_LOJA && res.status === 400) {
+      location.replace('landing.html'); // várias lojas e nenhuma no endereço
+      return false;
+    }
+    mostrarLojaIndisponivel(payload.error);
+    return false;
+  }
+  // Sem servidor: só segue com a configuração desta loja já vista neste aparelho,
+  // nunca com serviços e preços de exemplo. A reserva continua dependendo do servidor.
+  if (localStorage.getItem(LAVAPET_CONFIG_KEY)) return true;
+  mostrarLojaIndisponivel('Não conseguimos abrir a agenda. Verifique a internet e tente de novo.');
+  return false;
+}
+
+function mostrarLojaIndisponivel(mensagem) {
+  document.getElementById('txtLojaIndisponivel').innerText = mensagem;
+  document.getElementById('lojaIndisponivel').style.display = 'flex';
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   dataSelecionada = getHojeLocalString();
   checarSessao();
   inicializarTema();
-  try {
-    const base = obterSaasBase();
-    const res = await fetch(`${base}/public/config`);
-    if (res.ok) {
-      const payload = await res.json();
-      if (payload && payload.config) {
-        localStorage.setItem(LAVAPET_CONFIG_KEY, JSON.stringify(payload.config));
-      } else if (payload && payload.petshop_name) {
-        const cfg = obterConfig();
-        cfg.nome = payload.petshop_name;
-        salvarConfig(cfg);
-      }
-    }
-  } catch (e) {}
+  if (!(await carregarLoja())) return;
   aplicarIdentidadePortal();
   renderizarServicosPortal();
 

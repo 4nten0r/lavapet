@@ -83,10 +83,16 @@
     <p class="text-center text-[10px] text-[--lavapet-muted] mt-6" data-empresa-nome>Lava Pet</p>
   </div>
 
+  <script src="api-config.js"></script>
   <script src="config.js"></script>
   <script>
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('dataAtualizacao').innerText = new Date().toLocaleDateString('pt-BR');
+      if (LAVAPET_LOJA) document.querySelector('a[href="preview.html"]').href = LAVAPET_LOJA;
+      try {
+        const res = await fetch(urlPublica('config'));
+        if (res.ok) salvarConfig((await res.json()).config);
+      } catch (e) { /* sem servidor: usa o nome já conhecido */ }
       const cfg = obterConfig();
       document.querySelectorAll('[data-empresa-nome]').forEach(el => el.innerText = 'Política de Privacidade - ' + cfg.nome);
       document.title = 'Política de Privacidade - ' + cfg.nome;

@@ -48,7 +48,7 @@
     <div class="flex items-center gap-2.5">
       <div class="w-10 h-10 rounded-2xl wine-bg text-white flex items-center justify-center font-heading font-black text-sm shadow-md">LP</div>
       <div>
-        <p class="font-heading font-extrabold leading-none" data-empresa-nome>Lava Pet</p>
+        <p class="font-heading font-extrabold leading-none">Lava Pet</p>
         <p class="text-[10px] text-[--lavapet-muted] font-semibold uppercase tracking-wider">Agenda digital para banho e tosa</p>
       </div>
     </div>
@@ -156,7 +156,7 @@
   <!-- Rodapé -->
   <footer class="border-t border-[--lavapet-line] mt-6">
     <div class="max-w-6xl mx-auto px-5 py-8 flex flex-col sm:flex-row items-center justify-between gap-3">
-      <p class="text-[11px] text-[--lavapet-muted] font-semibold" data-empresa-nome>Lava Pet - Agenda digital</p>
+      <p class="text-[11px] text-[--lavapet-muted] font-semibold">Lava Pet - Agenda digital</p>
       <div class="flex items-center gap-4 text-[11px] font-semibold text-[--lavapet-muted]">
         <a href="preview.html" class="hover:text-[--lavapet-wine] transition-colors">Agendar</a>
         <a href="admin.html" class="hover:text-[--lavapet-wine] transition-colors">Painel</a>
@@ -165,12 +165,5 @@
     </div>
   </footer>
 
-  <script src="config.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      const cfg = obterConfig();
-      document.querySelectorAll('[data-empresa-nome]').forEach(el => el.innerText = cfg.nome);
-    });
-  </script>
 </body>
 </html>

@@ -1,10 +1,29 @@
 // ===================================================
-// LAVA PET - CAMADA DE CONFIGURAÇÃO (1 CLIENTE / SINGLE-TENANT)
+// LAVA PET - CAMADA DE CONFIGURAÇÃO
 // Gerencia identidade da empresa, serviços, horários, Pix,
 // templates de WhatsApp e bloqueios. Editável pelo gestor.
 // ===================================================
 
-const LAVAPET_CONFIG_KEY = 'lavapet_empresa_config';
+// Endereço da loja no portal: /patinhas ou ?loja=patinhas. Vazio nas demais páginas.
+const LAVAPET_LOJA = (() => {
+  const paginas = ['agendar', 'admin', 'gestor', 'sobre', 'privacidade'];
+  const slug = new URLSearchParams(location.search).get('loja') || location.pathname.split('/').pop();
+  const limpo = String(slug).toLowerCase();
+  return /^[a-z0-9-]+$/.test(limpo) && !paginas.includes(limpo) ? limpo : '';
+})();
+
+// Todas as lojas dividem o mesmo domínio, e portanto o mesmo localStorage: cada uma usa suas chaves.
+function chaveDaLoja(chave) {
+  return LAVAPET_LOJA ? `${chave}:${LAVAPET_LOJA}` : chave;
+}
+
+function urlPublica(caminho, parametros = {}) {
+  const query = new URLSearchParams(parametros);
+  if (LAVAPET_LOJA) query.set('loja', LAVAPET_LOJA);
+  return `${obterSaasBase()}/public/${caminho}?${query}`;
+}
+
+const LAVAPET_CONFIG_KEY = chaveDaLoja('lavapet_empresa_config');
 const LAVAPET_BLOQUEIOS_KEY = 'lavapet_bloqueios'; // legado: hoje os bloqueios vêm do servidor
 
 // Todo texto digitado por alguém passa por aqui antes de entrar em innerHTML.
@@ -15,7 +34,7 @@ function escaparHtml(valor) {
 }
 
 // A URL da planilha legada (modo antigo) e a URL do backend SaaS
-// (modo 1 cliente) são fornecidas pelo api-config.js da instalação.
+// são fornecidas pelo api-config.js da instalação.
 function obterApiUrl() {
   return String(window.LAVAPET_API_URL || '').trim();
 }
@@ -25,7 +44,7 @@ function obterApiToken() {
 }
 
 // Base do backend próprio (Flask server.py). Quando o front é servido
-// pelo próprio Flask (modo 1 cliente), o default '' usa mesma origem.
+// pelo próprio Flask, o default '' usa mesma origem.
 // Para Vercel + backend separado, defina window.LAVAPET_SAAS_URL.
 function obterSaasBase() {
   const base = String(window.LAVAPET_SAAS_URL || '').trim().replace(/\/$/, '');
@@ -91,6 +110,17 @@ function dataDisponivel(dataISO, config) {
   const bloqueios = obterBloqueios();
   if ((bloqueios.datas || []).includes(dataISO)) return false;
   return true;
+}
+
+// Cor da marca em todas as telas; o tom escuro (hover, gradiente) sai da mesma cor.
+function aplicarCorDaMarca(cor) {
+  if (!/^#[0-9a-fA-F]{6}$/.test(cor || '')) return;
+  const escura = '#' + [1, 3, 5]
+    .map(i => Math.round(parseInt(cor.slice(i, i + 2), 16) * 0.8).toString(16).padStart(2, '0')).join('');
+  const raiz = document.documentElement.style;
+  raiz.setProperty('--brand', cor);
+  raiz.setProperty('--lavapet-wine', cor);
+  raiz.setProperty('--lavapet-wine-dark', escura);
 }
 
 // Formata data ISO para texto brasileiro curto

@@ -494,6 +494,12 @@
   <div class="bubble" style="width: 60px; height: 60px; left: 75%; animation-delay: 1.5s; animation-duration: 8.5s;"></div>
   <div class="bubble" style="width: 35px; height: 35px; left: 88%; animation-delay: 4.5s; animation-duration: 10s;"></div>
 
+  <!-- Loja inexistente, ainda não configurada ou sem servidor -->
+  <div id="lojaIndisponivel" role="alert" style="display:none; position:fixed; inset:0; z-index:100; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:24px; text-align:center; background:var(--lavapet-cream, #fcfaf7); color:var(--lavapet-ink, #382b2d);">
+    <p id="txtLojaIndisponivel" class="font-bold text-base" style="max-width:22rem;"></p>
+    <button type="button" onclick="location.reload()" class="lp-btn-wine text-xs px-4 py-2.5">Tentar de novo</button>
+  </div>
+
   <!-- CONTAINER PRINCIPAL DO APP MOBILE-FIRST -->
   <div id="mainCard" class="glass-panel w-full max-w-sm sm:max-w-md rounded-[2.8rem] shadow-[0_25px_65px_rgba(0,0,0,0.15),0_0_0_1px_rgba(255,255,255,0.4)] overflow-hidden relative min-h-[660px] flex flex-col border border-white/40">
 
@@ -504,7 +510,7 @@
           LP
         </div>
         <div>
-          <span class="font-heading font-extrabold tracking-tight text-slate-800 text-base leading-none block">Lava Pet</span>
+          <span class="font-heading font-extrabold tracking-tight text-slate-800 text-base leading-none block" data-empresa-nome>Lava Pet</span>
           <span class="text-[9px] font-bold tracking-wider uppercase" style="color: var(--lavapet-wine);">Cuidado Premium</span>
         </div>
       </div>

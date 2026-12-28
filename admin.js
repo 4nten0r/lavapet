@@ -135,25 +135,27 @@ function renderizarSeletorPetshop() {
 
   const select = document.getElementById('petshopSelector');
   if (select) {
-    select.addEventListener('change', async (event) => {
-      const petshopId = event.target.value;
-      try {
-        await apiFetch('/auth/select-petshop', {
-          method: 'POST',
-          body: JSON.stringify({ petshop_id: petshopId }),
-        });
-        LAVAPET_AUTH_STATE.selectedPetshopId = petshopId;
-        agendamentosReais = [];
-        idsConhecidos = null;
-        renderizarListaFiltrada();
-        await carregarConfigDoPetshop();
-        await carregarAgendamentosReais();
-      } catch (err) {
-        select.value = LAVAPET_AUTH_STATE.selectedPetshopId;
-        alert(`Não foi possível trocar de loja: ${err.message}`);
-      }
-    });
+    select.addEventListener('change', () => trocarPetshop(select.value));
   }
+}
+
+async function trocarPetshop(petshopId) {
+  try {
+    await apiFetch('/auth/select-petshop', {
+      method: 'POST',
+      body: JSON.stringify({ petshop_id: petshopId }),
+    });
+    LAVAPET_AUTH_STATE.selectedPetshopId = petshopId;
+    LAVAPET_AUTH_STATE.user.selected_petshop_id = petshopId;
+    agendamentosReais = [];
+    idsConhecidos = null;
+    renderizarListaFiltrada();
+    await carregarConfigDoPetshop();
+    await carregarAgendamentosReais();
+  } catch (err) {
+    alert(`Não foi possível trocar de loja: ${err.message}`);
+  }
+  renderizarSeletorPetshop();
 }
 
 async function carregarConfigDoPetshop() {
@@ -945,6 +947,7 @@ async function abrirConfiguracoes() {
   document.getElementById('confTemplateLembrete').value = cfg.templates.lembrete;
   renderizarServicosConfig();
   renderizarBloqueiosConfig();
+  renderizarEnderecoLoja();
   carregarUsuariosDoPetshop();
   document.getElementById('modalConfiguracoes').classList.remove('hidden');
 }
@@ -952,6 +955,70 @@ async function abrirConfiguracoes() {
 function fecharConfiguracoes() {
   carregarConfigDoPetshop(); // descarta serviços incluídos ou removidos sem salvar
   document.getElementById('modalConfiguracoes').classList.add('hidden');
+}
+
+function linkDaLoja() {
+  const loja = LAVAPET_AUTH_STATE.petshops.find(p => p.id === LAVAPET_AUTH_STATE.selectedPetshopId);
+  return loja ? new URL(loja.slug, location.href.split(/[?#]/)[0]).href : '';
+}
+
+function renderizarEnderecoLoja() {
+  const link = document.getElementById('linkLoja');
+  link.href = linkDaLoja();
+  link.innerText = linkDaLoja();
+  document.getElementById('avisoLojaFechada').classList.toggle('hidden', obterConfig().configurado);
+  document.getElementById('areaSuperAdmin').classList.toggle('hidden', LAVAPET_AUTH_STATE.user?.role !== 'super_admin');
+}
+
+function msgEndereco(texto) {
+  document.getElementById('msgEnderecoLoja').innerText = texto;
+}
+
+async function copiarLinkLoja() {
+  try {
+    await navigator.clipboard.writeText(linkDaLoja());
+    msgEndereco('Link copiado.');
+  } catch (e) {
+    msgEndereco('Não foi possível copiar. Selecione o link e copie manualmente.');
+  }
+}
+
+async function mudarEnderecoLoja(e) {
+  e.preventDefault();
+  const campo = document.getElementById('novoSlugLoja');
+  if (!confirm('O link e os QR codes com o endereço atual vão parar de funcionar. Mudar mesmo assim?')) return;
+  try {
+    await apiFetch(`/petshops/${encodeURIComponent(LAVAPET_AUTH_STATE.selectedPetshopId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ slug: campo.value }),
+    });
+    campo.value = '';
+    await carregarPetshopsDisponiveis();
+    renderizarEnderecoLoja();
+    msgEndereco('Endereço alterado.');
+  } catch (err) {
+    msgEndereco(err.message);
+  }
+}
+
+async function criarLoja(e) {
+  e.preventDefault();
+  try {
+    const { petshop } = await apiFetch('/petshops', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('novaLojaNome').value,
+        slug: document.getElementById('novaLojaSlug').value,
+      }),
+    });
+    document.getElementById('formNovaLoja').reset();
+    LAVAPET_AUTH_STATE.petshops.push(petshop);
+    await trocarPetshop(petshop.id);
+    await abrirConfiguracoes();
+    msgEndereco(`Loja ${petshop.name} criada. Preencha e salve a configuração dela e cadastre o administrador.`);
+  } catch (err) {
+    msgEndereco(err.message);
+  }
 }
 
 async function carregarUsuariosDoPetshop() {
@@ -1156,7 +1223,7 @@ function exportarBackup() {
   URL.revokeObjectURL(url);
 }
 
-// LGPD: apagar dados locais do navegador (modo 1 cliente).
+// LGPD: apagar dados locais do navegador.
 // Os dados oficiais ficam no backend (saas.db); para apagar tudo,
 // exclua ou reinicie o banco no servidor após limpar o navegador.
 function apagarDadosLGPD() {
@@ -1169,13 +1236,7 @@ function apagarDadosLGPD() {
 
 // Aplicar identidade visual da empresa (white-label)
 function aplicarIdentidadeVisual(cfg) {
-  const r = document.documentElement.style;
-  r.setProperty('--lavapet-wine', cfg.corPrimaria);
-  // Escurecer levemente para hover: multiplicar canais por 0.8
-  const hex = cfg.corPrimaria.replace('#', '');
-  const esc = (v) => Math.max(0, Math.round(parseInt(v, 16) * 0.8));
-  const escuro = '#' + [0, 2, 4].map(i => esc(hex.substr(i, 2)).toString(16).padStart(2, '0')).join('');
-  r.setProperty('--lavapet-wine-dark', escuro);
+  aplicarCorDaMarca(cfg.corPrimaria);
   // Aplicar nome/slogan em todos os elementos marcados
   document.querySelectorAll('[data-empresa-nome]').forEach(el => el.innerText = cfg.nome);
   document.querySelectorAll('[data-empresa-slogan]').forEach(el => el.innerText = cfg.slogan);

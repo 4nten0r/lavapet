@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -17,7 +18,7 @@ from zoneinfo import ZoneInfo
 import bcrypt
 import jwt
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, redirect, request, send_from_directory
 
 load_dotenv()
 
@@ -55,6 +56,12 @@ PAGINAS = {
     "gestor": "admin.html",
     "sobre": "landing.html",
     "privacidade": "privacidade.html",
+}
+
+# Endereços que uma loja não pode usar (páginas atuais e nomes úteis no futuro).
+SLUGS_RESERVADOS = set(PAGINAS) | {
+    "api", "app", "assets", "static", "www", "login", "conta", "cadastro", "planos", "precos",
+    "suporte", "ajuda", "blog", "termos", "loja", "lojas", "preview", "landing", "script", "config",
 }
 
 if len(JWT_SECRET) < 32 or JWT_SECRET.startswith("troque-por"):
@@ -108,6 +115,17 @@ def validar_senha_nova(senha):
     if len(senha.encode("utf-8")) > 72:
         return "A senha pode ter no máximo 72 bytes."
     return None
+
+
+def gerar_slug(valor):
+    """'Patinhas & Cia' -> 'patinhas-cia'. É o endereço público da loja."""
+    ascii_ = unicodedata.normalize("NFKD", texto(valor)).encode("ascii", "ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_).strip("-")[:40].strip("-")
+    if len(slug) < 3:
+        raise ValueError("O endereço precisa ter pelo menos 3 letras ou números.")
+    if slug in SLUGS_RESERVADOS:
+        raise ValueError(f"O endereço '{slug}' é reservado. Escolha outro.")
+    return slug
 
 
 def pode_administrar(user):
@@ -301,13 +319,13 @@ def telefone_normalizado(valor):
     return digitos[2:] if len(digitos) > 11 and digitos.startswith("55") else digitos
 
 
-def chave_visitante():
+def chave_visitante(petshop_id):
     """Identifica a conexão sem guardar o IP: só um hash com a chave do servidor."""
     ip = ipaddress.ip_address(request.remote_addr)
     if ip.version == 6:
         # Cada cliente IPv6 recebe um bloco /64 inteiro e poderia trocar de endereço à vontade.
         ip = ip.ipv4_mapped or ipaddress.ip_network((ip, 64), strict=False).network_address
-    return hmac.new(JWT_SECRET.encode(), f"reserva|{ip}".encode(), hashlib.sha256).hexdigest()
+    return hmac.new(JWT_SECRET.encode(), f"reserva|{petshop_id}|{ip}".encode(), hashlib.sha256).hexdigest()
 
 
 def conferir_limites_portal(conn, petshop_id, telefone):
@@ -321,7 +339,7 @@ def conferir_limites_portal(conn, petshop_id, telefone):
     if sum(telefone_normalizado(r["telefone"]) == alvo for r in abertas) >= RESERVAS_ABERTAS_POR_TELEFONE:
         raise LimiteExcedido("Este WhatsApp já atingiu o limite de reservas em aberto. Fale com a loja para agendar mais.")
 
-    agora, chave = time.time(), chave_visitante()
+    agora, chave = time.time(), chave_visitante(petshop_id)
     conn.execute("DELETE FROM reservas_recentes WHERE quando < ?", (agora - 3600,))
     recentes = conn.execute("SELECT COUNT(*) FROM reservas_recentes WHERE chave = ?", (chave,)).fetchone()[0]
     if recentes >= RESERVAS_POR_IP_HORA:
@@ -535,12 +553,16 @@ def init_db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_agenda_dia ON appointments (petshop_id, data)")
     conn.commit()
 
-    petshop_row = conn.execute("SELECT id FROM petshops WHERE slug = ?", ("lavapet-demo",)).fetchone()
+    petshop_row = conn.execute("SELECT id FROM petshops ORDER BY created_at ASC LIMIT 1").fetchone()
     if not petshop_row:
         petshop_id = str(uuid.uuid4())
+        try:
+            slug = gerar_slug(DEFAULT_PETSHOP_NAME)
+        except ValueError:
+            slug = "minha-loja"
         conn.execute(
             "INSERT INTO petshops (id, name, slug, created_at) VALUES (?, ?, ?, ?)",
-            (petshop_id, DEFAULT_PETSHOP_NAME, "lavapet-demo", datetime.now(timezone.utc).isoformat()),
+            (petshop_id, DEFAULT_PETSHOP_NAME, slug, datetime.now(timezone.utc).isoformat()),
         )
     else:
         petshop_id = petshop_row["id"]
@@ -773,24 +795,47 @@ def petshops():
 
     data = corpo_json()
     name = texto(data.get("name"))
-    slug = texto(data.get("slug")).lower().replace(" ", "-")
-    if not name or not slug:
-        return jsonify({"error": "Nome e slug são obrigatórios."}), 400
-
-    conn = get_db()
-    exists = conn.execute("SELECT id FROM petshops WHERE slug = ?", (slug,)).fetchone()
-    if exists:
-        conn.close()
-        return jsonify({"error": "Slug já existente."}), 409
-
+    if not name:
+        return jsonify({"error": "Informe o nome da loja."}), 400
     petshop_id = str(uuid.uuid4())
-    conn.execute(
-        "INSERT INTO petshops (id, name, slug, created_at) VALUES (?, ?, ?, ?)",
-        (petshop_id, name, slug, datetime.now(timezone.utc).isoformat()),
-    )
-    conn.commit()
-    conn.close()
+    conn = get_db()
+    try:
+        slug = gerar_slug(data.get("slug") or name)
+        conn.execute(
+            "INSERT INTO petshops (id, name, slug, created_at) VALUES (?, ?, ?, ?)",
+            (petshop_id, name, slug, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except sqlite3.IntegrityError:
+        return jsonify({"error": f"O endereço '{slug}' já está em uso. Escolha outro."}), 409
+    finally:
+        conn.close()
     return jsonify({"ok": True, "petshop": {"id": petshop_id, "name": name, "slug": slug}}), 201
+
+
+@app.route("/api/petshops/<petshop_id>", methods=["PUT"])
+def petshop_by_id(petshop_id):
+    user = get_current_user_from_request()
+    if not user:
+        return jsonify({"error": "Token inválido."}), 401
+    if user["role"] != "super_admin":
+        return jsonify({"error": "Apenas o super admin pode mudar o endereço da loja."}), 403
+    conn = get_db()
+    try:
+        slug = gerar_slug(corpo_json().get("slug"))
+        mudou = conn.execute("UPDATE petshops SET slug = ? WHERE id = ?", (slug, petshop_id)).rowcount
+        conn.commit()
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except sqlite3.IntegrityError:
+        return jsonify({"error": f"O endereço '{slug}' já está em uso. Escolha outro."}), 409
+    finally:
+        conn.close()
+    if not mudou:
+        return jsonify({"error": "Loja não encontrada."}), 404
+    return jsonify({"ok": True, "petshop": {"id": petshop_id, "slug": slug}})
 
 
 @app.route("/api/users", methods=["GET", "POST"])
@@ -897,6 +942,7 @@ def config_endpoint():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         conn.execute("BEGIN IMMEDIATE")
+        novo["configurado"] = True  # a primeira gravação abre o portal da loja
         # Os bloqueios têm endpoint próprio; uma tela desatualizada não pode apagá-los.
         novo["bloqueios"] = carregar_config(conn, petshop_id)["bloqueios"]
         gravar_config(conn, petshop_id, novo)
@@ -1076,34 +1122,53 @@ def ensure_db_ready():
 
 
 # =====================================================
-# MODO 1 CLIENTE: endpoints públicos do petshop único
-# O portal do cliente (preview.html) usa estes endpoints,
-# sem login e sem Google Sheets. O backend escolhe sozinho
-# o único petshop existente (modo single-tenant).
+# PORTAL DO CLIENTE: endpoints públicos, sem login.
+# A loja vem em ?loja=<slug>. Sem ela, só respondem se
+# houver uma única loja: nunca se adivinha de quem é a reserva.
 # =====================================================
 
-def get_single_petshop_id():
+class LojaIndisponivel(Exception):
+    def __init__(self, mensagem, status):
+        super().__init__(mensagem)
+        self.status = status
+
+
+@app.errorhandler(LojaIndisponivel)
+def _loja_indisponivel(exc):
+    return jsonify({"error": str(exc)}), exc.status
+
+
+def loja_publica():
+    slug = texto(request.args.get("loja")).lower()
     conn = get_db()
-    row = conn.execute("SELECT id FROM petshops ORDER BY created_at ASC LIMIT 1").fetchone()
-    conn.close()
-    return row["id"] if row else None
+    try:
+        if slug:
+            row = conn.execute("SELECT id, slug FROM petshops WHERE slug = ?", (slug,)).fetchone()
+            if not row:
+                raise LojaIndisponivel("Loja não encontrada. Confira o endereço com a loja.", 404)
+        else:
+            rows = conn.execute("SELECT id, slug FROM petshops LIMIT 2").fetchall()
+            if len(rows) != 1:
+                raise LojaIndisponivel("Abra o agendamento pelo endereço da sua loja.", 400)
+            row = rows[0]
+        cfg = carregar_config(conn, row["id"])
+    finally:
+        conn.close()
+    if not cfg["configurado"]:
+        # Serviços e preços ainda são os de exemplo: não podem ser oferecidos a clientes.
+        raise LojaIndisponivel("Esta loja ainda está preparando a agenda online. Volte em breve.", 403)
+    return row["id"], row["slug"], cfg
+
 
 @app.route("/api/public/config", methods=["GET"])
 def public_config():
-    petshop_id = get_single_petshop_id()
-    if not petshop_id:
-        return jsonify({"error": "Nenhum petshop cadastrado."}), 404
-    conn = get_db()
-    cfg = carregar_config(conn, petshop_id)
-    conn.close()
-    return jsonify({"petshop_id": petshop_id, "config": cfg})
+    petshop_id, slug, cfg = loja_publica()
+    return jsonify({"petshop_id": petshop_id, "slug": slug, "config": cfg})
 
 
 @app.route("/api/public/slots", methods=["GET"])
 def public_slots():
-    petshop_id = get_single_petshop_id()
-    if not petshop_id:
-        return jsonify({"error": "Nenhum petshop cadastrado."}), 404
+    petshop_id, _, _ = loja_publica()
     try:
         return jsonify(horarios_indisponiveis(petshop_id, portal=True))
     except ValueError as exc:
@@ -1112,24 +1177,36 @@ def public_slots():
 
 @app.route("/api/public/appointments", methods=["POST"])
 def public_create_appointment():
-    petshop_id = get_single_petshop_id()
-    if not petshop_id:
-        return jsonify({"error": "Nenhum petshop cadastrado."}), 404
+    petshop_id, _, _ = loja_publica()
     return responder_criacao(petshop_id, corpo_json(), origem="Site", portal=True)
 
 
 # Páginas e arquivos do front: só o que está nas listas do topo do arquivo.
 @app.route("/")
 def _serve_portal():
+    conn = get_db()
+    varias = len(conn.execute("SELECT 1 FROM petshops LIMIT 2").fetchall()) > 1
+    conn.close()
+    if varias:
+        return redirect("/sobre")
     return send_from_directory(BASE_DIR, "preview.html")
 
 
 @app.route("/<path:filename>")
 def _serve_static(filename):
     arquivo = PAGINAS.get(filename, filename)
-    if arquivo not in ARQUIVOS_PUBLICOS:
+    if arquivo in ARQUIVOS_PUBLICOS:
+        return send_from_directory(BASE_DIR, arquivo)
+    # Endereço de loja: /patinhas. O portal lê o slug da URL e avisa se a loja não existir.
+    slug = filename.strip("/").lower()
+    if not re.fullmatch(r"[a-z0-9-]+", slug) or slug == "api":
         return jsonify({"error": "Rota não encontrada."}), 404
-    return send_from_directory(BASE_DIR, arquivo)
+    if slug != filename:
+        return redirect(f"/{slug}")
+    conn = get_db()
+    existe = conn.execute("SELECT 1 FROM petshops WHERE slug = ?", (slug,)).fetchone()
+    conn.close()
+    return send_from_directory(BASE_DIR, "preview.html"), 200 if existe else 404
 
 
 if __name__ == "__main__":
