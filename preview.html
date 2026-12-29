@@ -2,838 +2,181 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Lava Pet - Cuidado Premium</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Lava Pet - Agendamento online</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="orbit.css">
   <script src="api-config.js"></script>
   <script src="config.js"></script>
-  <style>
-    /* --ice/--ok/--bad, órbita, card-touch, shake, OTP: ver orbit.css */
-    :root {
-      --brand: #84364c;
-      --brand-glow: rgba(132, 54, 76, 0.28);
-      --glass-bg: rgba(255, 255, 255, 0.72);
-      --glass-border: #e9ded8;
-    }
-
-    body {
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      -webkit-tap-highlight-color: transparent;
-      user-select: none;
-      overflow-x: hidden;
-      color: var(--lavapet-ink);
-      background:
-        radial-gradient(circle at 90% 0%, rgba(242,229,227,.9), transparent 30%),
-        linear-gradient(135deg, #fcfaf7 0%, #f8eeeb 100%);
-      transition: background 0.6s cubic-bezier(0.16, 1, 0.3, 1), color 0.5s ease;
-    }
-
-    .glass-panel {
-      background: var(--glass-bg);
-      border: 1px solid var(--glass-border);
-      backdrop-filter: blur(18px) saturate(150%);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-      box-shadow: 0 18px 38px rgba(75, 58, 65, 0.10), inset 0 1px 0 rgba(255,255,255,0.35);
-    }
-
-    .font-heading {
-      font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-    }
-
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-
-    /* Transição global de elementos para troca suave de tema */
-    body, #mainCard, header, input, .servico-card, button, #boxResumoAgendamento {
-      transition: background-color 0.5s cubic-bezier(0.16, 1, 0.3, 1), 
-                  border-color 0.45s ease, 
-                  color 0.45s ease, 
-                  box-shadow 0.45s ease;
-    }
-
-    /* ========================================= */
-    /*   ESTILOS DO MODO ESCURO (DARK THEME)     */
-    /* ========================================= */
-    body.dark-theme {
-      background: radial-gradient(circle at 50% 20%, #0f172a 0%, #090d16 50%, #020617 100%) !important;
-      color: #f8fafc !important;
-    }
-
-    body.dark-theme #mainCard {
-      background: rgba(15, 23, 42, 0.16) !important;
-      border-color: rgba(255, 255, 255, 0.10) !important;
-      box-shadow: none !important;
-    }
-
-    body.dark-theme header {
-      background: rgba(15, 23, 42, 0.58) !important;
-      border-color: rgba(255, 255, 255, 0.14) !important;
-      backdrop-filter: blur(22px) saturate(145%);
-      -webkit-backdrop-filter: blur(22px) saturate(145%);
-    }
-
-    body.dark-theme .screen:not(#splash) {
-      background: rgba(15, 23, 42, 0.52);
-      border-color: rgba(255, 255, 255, 0.14);
-      box-shadow: 0 24px 55px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-    }
-
-    body.dark-theme .servico-card {
-      background: rgba(30, 41, 59, 0.58) !important;
-      border-color: rgba(255, 255, 255, 0.16) !important;
-    }
-
-    body.dark-theme .servico-card.border-indigo-600 {
-      background: rgba(132, 54, 76, 0.42) !important;
-      border-color: rgba(244, 190, 204, 0.62) !important;
-    }
-
-    body.dark-theme #boxResumoAgendamento {
-      background: rgba(99, 102, 241, 0.22) !important;
-      border-color: rgba(196, 181, 253, 0.34) !important;
-    }
-
-    body.dark-theme #pilulasDiasContainer > button:not(.bg-gradient-to-tr),
-    body.dark-theme #horarios > button:not(.bg-gradient-to-r):not(:disabled) {
-      color: #e2e8f0 !important;
-      background: rgba(30, 41, 59, 0.48) !important;
-      border-color: rgba(255, 255, 255, 0.16) !important;
-    }
-
-    body.dark-theme .text-slate-800 { color: #f8fafc !important; }
-    body.dark-theme .text-slate-900 { color: #ffffff !important; }
-    body.dark-theme .text-slate-700 { color: #e2e8f0 !important; }
-    body.dark-theme .text-slate-600 { color: #cbd5e1 !important; }
-    body.dark-theme .text-slate-500 { color: #94a3b8 !important; }
-    body.dark-theme .text-slate-400 { color: #64748b !important; }
-
-    body.dark-theme input {
-      background: rgba(30, 41, 59, 0.62) !important;
-      border-color: rgba(255, 255, 255, 0.18) !important;
-      color: #ffffff !important;
-    }
-    body.dark-theme input:focus {
-      background: rgba(30, 41, 59, 1) !important;
-      border-color: #818cf8 !important;
-    }
-
-    body.dark-theme .servico-card {
-      backdrop-filter: blur(16px) saturate(145%);
-      -webkit-backdrop-filter: blur(16px) saturate(145%);
-    }
-
-    body.dark-theme .ticket-cutout {
-      background: linear-gradient(to bottom, #1e293b, #0f172a) !important;
-      border-color: rgba(255, 255, 255, 0.1) !important;
-    }
-    body.dark-theme .ticket-cutout::before,
-    body.dark-theme .ticket-cutout::after {
-      background: #090d16 !important;
-    }
-
-    /* Bolhas de sabão animadas no fundo */
-    .bubble {
-      position: absolute;
-      border-radius: 50%;
-      background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.1) 60%, rgba(147, 197, 253, 0.3));
-      box-shadow: inset 0 0 8px rgba(255, 255, 255, 0.6), 0 0 12px rgba(165, 180, 252, 0.3);
-      pointer-events: none;
-      animation: floatUp 9s infinite linear;
-    }
-    @keyframes floatUp {
-      0% { transform: translateY(110vh) translateX(0) scale(0.8); opacity: 0; }
-      10% { opacity: 0.7; }
-      50% { transform: translateY(50vh) translateX(15px) scale(1.05); }
-      90% { opacity: 0.6; }
-      100% { transform: translateY(-10vh) translateX(-10px) scale(1.15); opacity: 0; }
-    }
-
-    /* Shimmer contínuo nos botões principais */
-    .shimmer-btn {
-      position: relative;
-      overflow: hidden;
-    }
-    .shimmer-btn::after {
-      content: '';
-      position: absolute;
-      top: -50%;
-      left: -50%;
-      width: 200%;
-      height: 200%;
-      background: linear-gradient(
-        60deg,
-        transparent 25%,
-        rgba(255, 255, 255, 0.28) 50%,
-        transparent 75%
-      );
-      transform: rotate(25deg);
-      animation: shimmerPass 3.5s infinite;
-    }
-    @keyframes shimmerPass {
-      0% { transform: translateX(-100%) rotate(25deg); }
-      30%, 100% { transform: translateX(100%) rotate(25deg); }
-    }
-
-    /* Transições entre telas fluidas */
-    .screen.hidden-screen {
-      opacity: 0 !important;
-      pointer-events: none;
-      position: absolute;
-      visibility: hidden;
-      transform: translateY(14px) scale(0.98);
-    }
-    .screen.active-screen {
-      opacity: 1 !important;
-      pointer-events: auto;
-      position: relative;
-      visibility: visible;
-      transform: translateY(0) scale(1);
-    }
-
-    /* Animação em cascata dos elementos internos da tela */
-    .active-screen .stagger-1,
-    .active-screen .stagger-2,
-    .active-screen .stagger-3,
-    .active-screen .stagger-4 {
-      animation: none;
-      opacity: 1;
-      transform: none;
-    }
-
-    .active-screen button,
-    .active-screen input,
-    .active-screen a {
-      visibility: visible !important;
-      transition: none !important;
-    }
-
-    @keyframes staggerIn {
-      from { opacity: 0; transform: translateY(12px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    /* Órbita e micro-interações: ver orbit.css unificado */
-
-    /* Luminária Suspensa Interativa & Interruptor */
-    .lamp-wire {
-      width: 2px;
-      height: 24px;
-      background: linear-gradient(to bottom, #475569, #94a3b8);
-    }
-    .lamp-head {
-      width: 54px;
-      height: 22px;
-      background: linear-gradient(135deg, #1e293b, #334155);
-      border-radius: 14px 14px 4px 4px;
-      box-shadow: 0 6px 14px rgba(0,0,0,0.25);
-      position: relative;
-      cursor: pointer;
-    }
-    .lamp-cord {
-      width: 2px;
-      height: 38px;
-      background: #94a3b8;
-      position: absolute;
-      right: 12px;
-      top: 15px;
-      transform-origin: top center;
-      transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-      cursor: pointer;
-      z-index: 40;
-    }
-    .lamp-cord:active {
-      transform: scaleY(1.4) translateY(3px);
-    }
-    .lamp-cord-handle {
-      width: 8px;
-      height: 8px;
-      background: #f8fafc;
-      border: 1.5px solid #64748b;
-      border-radius: 50%;
-      position: absolute;
-      bottom: -4px;
-      left: -3px;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-    }
-    .lamp-glow {
-      position: absolute;
-      top: 14px;
-      width: 32px;
-      height: 8px;
-      border-radius: 50%;
-      background: #fef08a;
-      filter: blur(3px);
-      box-shadow: 0 0 28px 8px rgba(254, 240, 138, 0.85);
-      transition: opacity 0.4s ease;
-    }
-    .lamp-beam {
-      position: absolute;
-      top: 36px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 420px;
-      height: 580px;
-      background: radial-gradient(ellipse at top, rgba(254, 240, 138, 0.28) 0%, rgba(254, 240, 138, 0.1) 45%, transparent 75%);
-      clip-path: polygon(44% 0%, 56% 0%, 100% 100%, 0% 100%);
-      pointer-events: none;
-      transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-      z-index: 10;
-    }
-
-    /* Micro-shake, card-touch e scale-in: ver orbit.css unificado */
-
-    /* Efeito de Ticket VIP na Confirmação */
-    .ticket-cutout {
-      position: relative;
-    }
-    .ticket-cutout::before, .ticket-cutout::after {
-      content: '';
-      position: absolute;
-      top: 50%;
-      transform: translateY(-50%);
-      width: 18px;
-      height: 18px;
-      background: #c7d2fe;
-      border-radius: 50%;
-      z-index: 20;
-      transition: background 0.5s ease;
-    }
-    .ticket-cutout::before { left: -9px; }
-    .ticket-cutout::after { right: -9px; }
-
-    #confettiCanvas {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 999;
-    }
-
-    /* Identidade visual compartilhada com o Doce Afeto */
-    :root {
-      --lavapet-wine: #84364c;
-      --lavapet-wine-dark: #67263a;
-      --lavapet-ink: #382b2d;
-      --lavapet-muted: #756563;
-      --lavapet-line: #e9ded8;
-      --lavapet-cream: #fcfaf7;
-      --lavapet-rose: #f2e5e3;
-    }
-
-    body {
-      align-items: flex-start;
-      justify-content: center;
-      min-height: 100vh;
-      padding: 0;
-      color: var(--lavapet-ink);
-      background:
-        radial-gradient(ellipse at 12% 16%, rgba(255, 255, 255, 0.95), transparent 24%),
-        radial-gradient(ellipse at 88% 18%, rgba(196, 181, 253, 0.78), transparent 27%),
-        radial-gradient(ellipse at 78% 82%, rgba(251, 207, 232, 0.62), transparent 30%),
-        linear-gradient(135deg, #fdf2f8 0%, #f3e8ff 44%, #dbeafe 100%);
-      user-select: auto;
-    }
-
-    #mainCard {
-      width: min(1240px, 100%);
-      max-width: 1240px;
-      min-height: 100vh;
-      margin: 0 auto;
-      border: 0;
-      border-radius: 0;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.24);
-      box-shadow: none;
-      overflow: visible;
-    }
-
-    #mainCard > header {
-      min-height: 94px;
-      padding: 18px 48px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.24);
-      background: rgba(255, 255, 255, 0.48);
-      box-shadow: 0 12px 32px rgba(95, 70, 85, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.82);
-      backdrop-filter: blur(24px) saturate(165%);
-      -webkit-backdrop-filter: blur(24px) saturate(165%);
-    }
-
-    #mainCard > header > div:first-child:before {
-      content: 'LP';
-      display: grid;
-      place-items: center;
-      width: 45px;
-      height: 52px;
-      margin-right: 2px;
-      border: 1px solid #cfa6aa;
-      border-radius: 50% 50% 45% 45%;
-      color: var(--lavapet-wine);
-      font-size: 25px;
-      transform: rotate(-8deg);
-    }
-
-    #mainCard > header > div:first-child > div:first-child { display: none; }
-    #mainCard > header .font-heading { color: var(--lavapet-wine); font-family: Georgia, serif; font-size: 30px; font-weight: 400; }
-    #mainCard > header .text-indigo-500 { color: var(--lavapet-muted); letter-spacing: 2px; }
-    #badgeTema { color: var(--lavapet-wine); background: var(--lavapet-rose); border-color: #e4c9c8; }
-    #badgeTema { transition: none !important; }
-
-    #mainCard > div.flex-1 { overflow: visible; }
-    #progressBar { max-width: 540px; margin: 0 auto; padding-top: 28px; }
-    #progressBar .bg-indigo-500, #progressFill { background: var(--lavapet-wine) !important; }
-    #progressBar [id^="step"] { background: var(--lavapet-rose); color: var(--lavapet-wine); }
-    #progressBar #step1 { background: var(--lavapet-wine); color: white; }
-
-    #mainCard > div.flex-1 > div.flex-1 { width: min(620px, calc(100% - 48px)); margin: 0 auto; min-height: 690px; }
-    .screen {
-      margin: 24px 0;
-      padding: 34px !important;
-      border: 1px solid rgba(255, 255, 255, 0.72);
-      border-radius: 30px;
-      background: rgba(255, 255, 255, 0.38);
-      box-shadow: 0 24px 55px rgba(99, 71, 88, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.84);
-      backdrop-filter: blur(24px) saturate(155%);
-      -webkit-backdrop-filter: blur(24px) saturate(155%);
-    }
-    .screen#splash {
-      margin: 0;
-      padding: 0 !important;
-      border: 0;
-      border-radius: 0;
-      box-shadow: none;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-    }
-    .screen h1, .screen h2 { color: var(--lavapet-ink); font-family: Georgia, serif; font-weight: 400; letter-spacing: -1px; }
-    .screen h1 { font-size: clamp(38px, 5vw, 58px); line-height: 1.05; }
-    .screen h2 { font-size: 32px; }
-    .screen p.text-slate-400, .screen .text-slate-400 { color: var(--lavapet-muted); }
-    .screen label, .screen .text-slate-600 { color: var(--lavapet-ink); }
-    .screen input {
-      background: rgba(255, 255, 255, 0.74);
-      border-color: rgba(143, 110, 123, 0.24);
-      color: var(--lavapet-ink);
-      border-radius: 14px;
-      box-shadow: 0 5px 16px rgba(72, 51, 62, 0.05), inset 0 1px 0 rgba(255,255,255,0.9);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-    }
-    .screen input:focus { border-color: var(--lavapet-wine); box-shadow: 0 0 0 4px rgba(132, 54, 76, .12); }
-    .screen button.bg-gradient-to-r { background: linear-gradient(135deg, var(--lavapet-wine), var(--lavapet-wine-dark)); box-shadow: 0 12px 24px rgba(132, 54, 76, .18); }
-    .screen button.bg-gradient-to-r:hover { background: linear-gradient(135deg, var(--lavapet-wine-dark), var(--lavapet-wine)); }
-    .shimmer-btn::after { display: none; }
-    .servico-card {
-      background: rgba(255, 255, 255, 0.46);
-      border-color: rgba(255, 255, 255, 0.82) !important;
-      border-radius: 14px;
-      box-shadow: 0 10px 24px rgba(72, 51, 62, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-      backdrop-filter: blur(18px) saturate(150%);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-    }
-    .servico-card.border-indigo-600 {
-      background: rgba(255, 255, 255, 0.76);
-      box-shadow: 0 12px 28px rgba(132, 54, 76, 0.18), inset 0 0 0 1px rgba(132, 54, 76, 0.10);
-    }
-    .servico-card:hover, .servico-card.border-indigo-600 { border-color: rgba(132, 54, 76, 0.58) !important; }
-    .servico-card .bg-indigo-600, .servico-card .text-indigo-600 { background-color: var(--lavapet-wine); color: white; }
-    .servico-card .bg-blue-50, .servico-card .bg-purple-50 { background: rgba(242, 229, 227, 0.72); color: var(--lavapet-wine); }
-    #boxResumoAgendamento {
-      background: rgba(255, 255, 255, 0.60);
-      border: 1px solid rgba(255, 255, 255, 0.82);
-      box-shadow: 0 12px 26px rgba(72, 51, 62, 0.08), inset 0 1px 0 rgba(255,255,255,0.9);
-      backdrop-filter: blur(18px) saturate(150%);
-      -webkit-backdrop-filter: blur(18px) saturate(150%);
-    }
-    #pilulasDiasContainer > button:not(.bg-gradient-to-tr),
-    #horarios > button:not(.bg-gradient-to-r):not(:disabled) {
-      background: rgba(255, 255, 255, 0.48);
-      border-color: rgba(255, 255, 255, 0.82);
-      box-shadow: 0 6px 16px rgba(72, 51, 62, 0.07), inset 0 1px 0 rgba(255,255,255,0.9);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-    }
-    #txtResumoAgendamento, #chipPetSelecionado { color: var(--lavapet-wine); }
-    #confirmacao .ticket-cutout { background: linear-gradient(to bottom, rgba(255,255,255,0.8), rgba(242,229,227,0.68)); border-color: rgba(129, 104, 118, 0.25); }
-    #confirmacao .bg-emerald-50 { background: rgba(237, 247, 240, 0.8); }
-    #splash { background: linear-gradient(135deg, var(--lavapet-wine-dark), var(--lavapet-wine)) !important; }
-
-    @media (max-width: 680px) {
-      #mainCard > header { min-height: 77px; padding: 14px 18px; }
-      #mainCard > header > div:first-child:before { width: 35px; height: 42px; font-size: 20px; }
-      #mainCard > header .font-heading { font-size: 25px; }
-      #mainCard > header .text-indigo-500 { font-size: 7px; letter-spacing: 1.5px; }
-      #mainCard > div.flex-1 > div.flex-1 { width: calc(100% - 36px); min-height: calc(100vh - 77px); }
-      .screen { margin: 16px 0; padding: 24px 20px !important; border-radius: 24px; }
-      .screen#splash { margin: 0; padding: 0 !important; }
-      .screen h1 { font-size: 43px; }
-      .screen h2 { font-size: 29px; }
-      .screen .grid-cols-2 { grid-template-columns: 1fr; }
-      .servico-card { padding: 14px !important; }
-      #progressBar { padding-inline: 18px; }
-    }
-
-    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-      #mainCard > header,
-      .screen:not(#splash),
-      #mainCard .servico-card,
-      #boxResumoAgendamento {
-        background: rgba(255, 255, 255, 0.94);
-      }
-    }
-  </style>
 </head>
 
-<body class="flex items-center justify-center min-h-screen p-3 sm:p-5 relative overflow-hidden">
-
-  <!-- Canvas de Confetes para Sucesso -->
+<body>
   <canvas id="confettiCanvas"></canvas>
 
-  <!-- Bolhas de sabão dinâmicas flutuando suavemente -->
-  <div class="bubble" style="width: 45px; height: 45px; left: 8%; animation-delay: 0s; animation-duration: 9s;"></div>
-  <div class="bubble" style="width: 25px; height: 25px; left: 22%; animation-delay: 3s; animation-duration: 11s;"></div>
-  <div class="bubble" style="width: 60px; height: 60px; left: 75%; animation-delay: 1.5s; animation-duration: 8.5s;"></div>
-  <div class="bubble" style="width: 35px; height: 35px; left: 88%; animation-delay: 4.5s; animation-duration: 10s;"></div>
-
   <!-- Loja inexistente, ainda não configurada ou sem servidor -->
-  <div id="lojaIndisponivel" role="alert" style="display:none; position:fixed; inset:0; z-index:100; flex-direction:column; align-items:center; justify-content:center; gap:16px; padding:24px; text-align:center; background:var(--lavapet-cream, #fcfaf7); color:var(--lavapet-ink, #382b2d);">
-    <p id="txtLojaIndisponivel" class="font-bold text-base" style="max-width:22rem;"></p>
-    <button type="button" onclick="location.reload()" class="lp-btn-wine text-xs px-4 py-2.5">Tentar de novo</button>
+  <div id="lojaIndisponivel" role="alert" class="tela-aviso" style="display:none;">
+    <div class="emblema"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="4.8" cy="11" rx="2" ry="2.7"/><ellipse cx="9.2" cy="6.2" rx="2.1" ry="2.9"/><ellipse cx="14.8" cy="6.2" rx="2.1" ry="2.9"/><ellipse cx="19.2" cy="11" rx="2" ry="2.7"/><path d="M12 11.2c-3 0-6 3.4-6 6.2 0 1.8 1.3 2.8 3 2.8 1.2 0 2-.5 3-.5s1.8.5 3 .5c1.7 0 3-1 3-2.8 0-2.8-3-6.2-6-6.2z"/></svg></div>
+    <p id="txtLojaIndisponivel"></p>
+    <button type="button" onclick="location.reload()" class="lp-btn-ghost">Tentar de novo</button>
   </div>
 
-  <!-- CONTAINER PRINCIPAL DO APP MOBILE-FIRST -->
-  <div id="mainCard" class="glass-panel w-full max-w-sm sm:max-w-md rounded-[2.8rem] shadow-[0_25px_65px_rgba(0,0,0,0.15),0_0_0_1px_rgba(255,255,255,0.4)] overflow-hidden relative min-h-[660px] flex flex-col border border-white/40">
-
-    <!-- CABEÇALHO ELEGANTE & BADGE STATUS -->
-    <header class="glass-panel px-7 pt-5 pb-3 flex items-center justify-between border-b border-slate-100/90 z-40 rounded-none rounded-t-[2.8rem]">
-      <div class="flex items-center gap-2.5">
-        <div class="w-9 h-9 rounded-2xl lp-btn-wine flex items-center justify-center text-lg">
-          LP
-        </div>
-        <div>
-          <span class="font-heading font-extrabold tracking-tight text-slate-800 text-base leading-none block" data-empresa-nome>Lava Pet</span>
-          <span class="text-[9px] font-bold tracking-wider uppercase" style="color: var(--lavapet-wine);">Cuidado Premium</span>
-        </div>
+  <div id="mainCard" class="portal">
+    <header class="topo">
+      <div>
+        <p class="topo-nome" data-empresa-nome>Lava Pet</p>
+        <p class="topo-slogan" data-empresa-slogan>Estética e Conforto Animal</p>
       </div>
-
-      <!-- Badge Pulsante de Modo Claro / Escuro com dica -->
-      <div class="flex items-center gap-2">
-        <button type="button" id="badgeTema" onclick="alternarLuzETema()" class="lp-chip cursor-pointer">
-          Modo claro
-        </button>
-      </div>
+      <button type="button" id="badgeTema" onclick="alternarLuzETema()" class="btn-redondo" aria-label="Usar tema escuro">
+        <span class="ico-sol"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg></span>
+        <span class="ico-lua"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></span>
+      </button>
     </header>
 
-    <!-- ÁREA PRINCIPAL DO FLUXO DO CLIENTE -->
-    <div class="flex-1 flex flex-col relative overflow-hidden">
-
-      <!-- LUMINÁRIA SUSPENSA INTERATIVA (INTERRUPTOR DE TEMA CLARO/ESCURO) -->
-      <div class="relative w-full flex flex-col items-center pt-0.5 z-30 group">
-        <div class="lamp-wire"></div>
-        <div class="lamp-head flex items-center justify-center card-touch" onclick="alternarLuzETema()" title="Clique na lâmpada para acender/apagar e alternar o Modo Claro / Escuro">
-          <div id="lampGlow" class="lamp-glow opacity-100"></div>
-          <!-- Cordinha com puxador interativo -->
-          <div class="lamp-cord" onclick="event.stopPropagation(); puxarCordinha();" title="Puxe a cordinha para alternar o Modo Claro / Escuro">
-            <div class="lamp-cord-handle"></div>
-          </div>
-        </div>
-        <!-- Cone de Luz projetado sobre o app -->
-        <div id="lampBeam" class="lamp-beam opacity-95"></div>
-
-        <!-- Dica sutil que surge no início -->
-        <span id="dicaLampada" class="absolute top-12 lp-chip pointer-events-none transition-opacity duration-700">
-          Alternar tema
-        </span>
-      </div>
-
-      <!-- INDICADOR DE PROGRESSO -->
-      <div id="progressBar" class="hidden px-8 pt-3 pb-1 w-full z-20">
-        <div class="lp-steps" aria-hidden="true">
-          <div class="lp-step" id="lpStep1"><i></i></div>
-          <div class="lp-step" id="lpStep2"><i></i></div>
-          <div class="lp-step" id="lpStep3"><i></i></div>
-          <div class="lp-step" id="lpStep4"><i></i></div>
-        </div>
-        <div class="flex items-center justify-between relative mt-2">
-          <div class="absolute left-0 top-1/2 -translate-y-1/2 w-full h-[2px] bg-slate-100 rounded-full -z-10"></div>
-          <div id="progressFill" class="absolute left-0 top-1/2 -translate-y-1/2 h-[2px] rounded-full -z-10 transition-all duration-500 w-0" style="background: linear-gradient(90deg, var(--lavapet-wine), var(--lavapet-wine-dark));"></div>
-          
-          <div class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-extrabold transition-all shadow-sm" id="step1">1</div>
-          <div class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-extrabold transition-all bg-slate-100 text-slate-400" id="step2">2</div>
-          <div class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-extrabold transition-all bg-slate-100 text-slate-400" id="step3">3</div>
-        </div>
-      </div>
-
-      <!-- TELAS DO FLUXO DO CLIENTE -->
-      <div class="flex-1 flex flex-col relative z-20">
-
-        <!-- 0. SPLASH SCREEN -->
-        <div id="splash" class="screen active-screen absolute inset-0 z-50 flex flex-col items-center justify-center text-white" style="background: linear-gradient(135deg, var(--lavapet-wine) 0%, var(--lavapet-wine-dark) 60%, #2b1a1e 100%);">
-          <div class="text-5xl mb-4 font-heading font-black tracking-widest">LP</div>
-          <h1 class="font-heading text-4xl font-black tracking-tight" data-empresa-nome>Lava Pet</h1>
-          <p class="mt-2 font-light tracking-wide text-xs uppercase letter-spacing-2" style="color: var(--lavapet-rose);" data-empresa-slogan>Estética e Conforto Animal</p>
-
-          <div class="mt-10 flex flex-col items-center gap-2">
-            <div class="orbit scale-90">
-              <svg class="orbit__ring" viewBox="0 0 100 100">
-                <circle class="orbit__path" cx="50" cy="50" r="42"/>
-              </svg>
-              <span class="orbit__hub"></span>
-              <span class="orbit__slot" id="splashSlot"></span>
-            </div>
-            <span class="text-[10px] font-mono tracking-wider" style="color: var(--lavapet-rose);">CARREGANDO EXPERIÊNCIA</span>
-          </div>
-        </div>
-
-        <!-- 1. IDENTIFICAÇÃO DO TUTOR -->
-        <div id="login" class="screen hidden-screen flex-1 p-7 flex flex-col justify-between">
-          
-          <div class="w-full text-center mt-1 stagger-1">
-            <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl mb-2 shadow-inner" style="background: var(--lavapet-rose); color: var(--lavapet-wine);">
-              <span class="font-heading text-xl font-bold">Olá</span>
-            </div>
-            <h1 id="welcomeTitle" class="font-heading text-2xl font-black text-slate-800 tracking-tight">Seja bem-vindo!</h1>
-            <p id="welcomeDesc" class="text-slate-400 text-xs mt-0.5">Identifique-se para garantir o melhor horário do seu pet.</p>
-          </div>
-          
-          <div id="loginForm" class="w-full space-y-4 my-auto stagger-2">
-            <div>
-              <label class="lp-label">Seu Nome Completo</label>
-              <div class="relative">
-                <input type="text" id="tutorNome" placeholder="Ex: Rodrigo Mendes" 
-                       class="lp-input">
-              </div>
-              <span id="errNome" class="text-[--bad] text-xs ml-1 mt-1 hidden font-bold">Por favor, preencha seu nome.</span>
-            </div>
-            
-            <div>
-              <label class="lp-label">WhatsApp de Contato</label>
-              <div class="relative">
-                <input type="tel" id="tutorTelefone" placeholder="(00) 00000-0000" maxlength="15"
-                       class="lp-input">
-              </div>
-              <span id="errTelefone" class="text-[--bad] text-xs ml-1 mt-1 hidden font-bold">Digite um telefone válido com DDD.</span>
-            </div>
-          </div>
-
-          <div class="w-full space-y-2 mt-4 stagger-3">
-            <button id="btnAvancarLogin" onclick="validarLogin()" class="shimmer-btn lp-btn-wine w-full py-4 rounded-2xl text-sm transition-all flex items-center justify-center gap-2 card-touch">
-              <span>Continuar para o pet</span>
-            </button>
-            <button id="btnLogout" onclick="limparSessao()" class="w-full text-slate-400 text-xs hover:text-slate-600 transition-colors py-1 hidden">
-              Não é você? Trocar de tutor
-            </button>
-            <label class="flex items-start gap-2 text-left cursor-pointer mt-2 px-1">
-              <input type="checkbox" id="consentLGPD" class="mt-0.5 w-4 h-4 rounded cursor-pointer" style="accent-color: var(--lavapet-wine);">
-              <span class="text-[10px] text-slate-500 leading-snug">Li e aceito a <a href="privacidade.html" target="_blank" class="font-bold underline" style="color: var(--lavapet-wine);">Política de Privacidade</a> e o uso dos meus dados para o agendamento (LGPD).</span>
-            </label>
-            <span id="errConsentLGPD" class="text-[--bad] text-[10px] ml-1 hidden font-bold">É preciso aceitar a Política de Privacidade.</span>
-          </div>
-        </div>
-
-        <!-- 2. DADOS DO PET & SERVIÇOS -->
-        <div id="novoPet" class="screen hidden-screen flex-1 p-7 flex flex-col justify-between">
-          <div>
-            <div class="flex items-center justify-between mb-4 stagger-1">
-              <div class="flex items-center">
-                <button onclick="voltarPara('login')" class="p-2 -ml-2 rounded-xl text-slate-400 hover:text-[--lavapet-wine] transition-colors card-touch" style="--lavapet-wine: var(--lavapet-wine);" onmouseover="this.style.background='var(--lavapet-rose)'" onmouseout="this.style.background=''">
-                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7" />
-                  </svg>
-                </button>
-                <h2 class="font-heading text-xl font-black text-slate-800 ml-1">Quem vamos cuidar?</h2>
-              </div>
-              <span id="petMascote" class="lp-chip">Pet</span>
-            </div>
-            
-            <div class="space-y-3.5 stagger-2">
-              <div class="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label class="lp-label">Nome do Pet</label>
-                  <input id="petNome" placeholder="Ex: Bob" oninput="reagirNomePet(this.value)" class="lp-input">
-                  <span id="errPetNome" class="text-[--bad] text-[10px] ml-1 mt-0.5 hidden font-bold">Nome do pet?</span>
-                </div>
-                <div>
-                  <label class="lp-label">Raça (Opcional)</label>
-                  <input id="petRaca" placeholder="Ex: Golden" class="lp-input">
-                </div>
-              </div>
-              
-              <!-- Cards de Serviço -->
-              <div class="pt-1">
-                <label class="lp-label flex items-center justify-between">
-                  <span>Escolha o Serviço</span>
-                  <span class="lp-chip">Tudo incluso</span>
-                </label>
-                
-                <div class="space-y-2" id="servicosContainer" role="radiogroup" aria-label="Escolha o serviço">
-                  <div onclick="selecionarServico('Banho', 50, this)" role="radio" aria-checked="false" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarServico('Banho',50,this)}" class="servico-card card-touch p-3.5 rounded-2xl bg-white flex items-center justify-between cursor-pointer relative overflow-hidden group" style="border: 1px solid var(--lavapet-line);">
-                    <div class="flex items-center gap-3">
-                      <div class="w-10 h-10 rounded-xl flex items-center justify-center text-[9px] font-black shadow-inner group-hover:scale-110 transition-transform" style="background: var(--lavapet-rose); color: var(--lavapet-wine);">
-                        BANHO
-                      </div>
-                      <div>
-                        <p class="font-extrabold text-slate-800 text-xs">Banho Hidratante</p>
-                        <p class="text-slate-400 text-[10px]">Shampoo neutro + secagem e escovação</p>
-                      </div>
-                    </div>
-                    <span class="text-xs font-black px-2.5 py-1 rounded-full lp-chip">R$ 50</span>
-                  </div>
-
-                  <div onclick="selecionarServico('Tosa', 60, this)" role="radio" aria-checked="false" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarServico('Tosa',60,this)}" class="servico-card card-touch p-3.5 rounded-2xl bg-white flex items-center justify-between cursor-pointer relative overflow-hidden group" style="border: 1px solid var(--lavapet-line);">
-                    <div class="flex items-center gap-3">
-                      <div class="w-10 h-10 rounded-xl flex items-center justify-center text-[9px] font-black shadow-inner group-hover:scale-110 transition-transform" style="background: var(--lavapet-rose); color: var(--lavapet-wine);">
-                        TOSA
-                      </div>
-                      <div>
-                        <p class="font-extrabold text-slate-800 text-xs">Tosa Higiênica ou Geral</p>
-                        <p class="text-slate-400 text-[10px]">Corte das patas, orelhas e unhas</p>
-                      </div>
-                    </div>
-                    <span class="text-xs font-black px-2.5 py-1 rounded-full lp-chip">R$ 60</span>
-                  </div>
-
-                  <div onclick="selecionarServico('Banho e Tosa', 90, this)" role="radio" aria-checked="false" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarServico('Banho e Tosa',90,this)}" class="servico-card card-touch p-3.5 rounded-2xl bg-white flex items-center justify-between cursor-pointer relative overflow-hidden group shadow-sm" style="border: 1px solid var(--lavapet-line);">
-                    <div class="flex items-center gap-3">
-                      <div class="w-10 h-10 rounded-xl flex items-center justify-center text-[9px] font-black shadow-inner group-hover:scale-110 transition-transform" style="background: var(--lavapet-rose); color: var(--lavapet-wine);">
-                        COMBO
-                      </div>
-                      <div>
-                        <div class="flex items-center gap-1.5">
-                          <p class="font-extrabold text-slate-900 text-xs">Combo Banho + Tosa</p>
-                          <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-tighter lp-chip">VIP</span>
-                        </div>
-                        <p class="text-slate-500 text-[10px]">Tratamento completo com perfume e brinde</p>
-                      </div>
-                    </div>
-                    <span class="text-xs font-black px-2.5 py-1 rounded-full shadow-sm lp-chip">R$ 90</span>
-                  </div>
-                </div>
-                <span id="errPetServico" class="text-[--bad] text-[10px] ml-1 mt-1 hidden font-bold">Por favor, escolha um dos serviços.</span>
-              </div>
-            </div>
-          </div>
-
-          <button onclick="salvarPet()" class="shimmer-btn lp-btn-wine w-full mt-4 py-4 rounded-2xl text-sm transition-all card-touch stagger-3">
-            Escolher data e horário
-          </button>
-        </div>
-
-        <!-- 3. DATA & HORÁRIOS -->
-        <div id="agendamento" class="screen hidden-screen flex-1 p-7 flex flex-col justify-between">
-          <div>
-            <div class="flex items-center justify-between mb-2 stagger-1">
-              <div class="flex items-center">
-                <button onclick="voltarPara('novoPet')" class="p-2 -ml-2 rounded-xl text-slate-400 transition-colors card-touch" style="color: var(--lavapet-muted);" onmouseover="this.style.background='var(--lavapet-rose)';this.style.color='var(--lavapet-wine)'" onmouseout="this.style.background='';this.style.color='var(--lavapet-muted)'">
-                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7" />
-                  </svg>
-                </button>
-                <h2 class="font-heading text-xl font-black text-slate-800 ml-1">Data & Horário</h2>
-              </div>
-              <span class="lp-chip" id="chipPetSelecionado">Pet</span>
-            </div>
-            
-            <div class="mb-3 stagger-2">
-              <div class="flex items-center justify-between mb-1.5 ml-1">
-                <label class="lp-label" style="margin:0;">Escolha o Dia</label>
-                <input id="date" type="date" onchange="aoMudarDataManual(this.value)" class="lp-input" style="width:auto;padding:.4rem .6rem;font-size:11px;font-weight:700;">
-              </div>
-              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1" id="pilulasDiasContainer" role="tablist" aria-label="Escolha o dia">
-                <!-- Pílulas geradas no JS -->
-              </div>
-            </div>
-            
-            <div class="mt-2 stagger-3">
-              <div class="flex items-center justify-between mb-2">
-                <label class="lp-label" style="margin:0;">Horários Disponíveis</label>
-                <span class="text-[10px] text-slate-400 flex items-center gap-1.5 font-medium">
-                  <span class="w-2 h-2 rounded-full bg-[--ok]"></span> Livre
-                  <span class="w-2 h-2 rounded-full bg-slate-300 ml-1"></span> Ocupado
-                </span>
-              </div>
-
-              <div id="horarios" class="grid grid-cols-3 gap-2 overflow-y-auto no-scrollbar max-h-44 pb-1" role="radiogroup" aria-label="Horários disponíveis">
-                <!-- Botões gerados instantaneamente -->
-              </div>
-              
-              <div id="boxResumoAgendamento" class="lp-card mt-2 p-2.5 text-xs flex items-center justify-between">
-                <span class="text-slate-500 font-medium text-[11px]">Selecionado:</span>
-                <span id="txtResumoAgendamento" class="font-bold text-[11px]" style="color: var(--lavapet-wine);">Escolha um horário acima</span>
-              </div>
-
-              <span id="avisoDataBloqueada" class="hidden block mt-2 text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-100 rounded-xl px-2.5 py-2"></span>
-
-              <span id="errHorario" class="text-[--bad] text-xs hidden mt-1 font-bold">Por favor, clique em um dos horários disponíveis acima.</span>
-            </div>
-          </div>
-
-          <button id="btnConfirmarAgendamento" onclick="finalizar()" class="shimmer-btn lp-btn-wine w-full text-sm py-4 rounded-2xl mt-3 transition-all card-touch flex items-center justify-center gap-2 stagger-4">
-            <span>Confirmar Agendamento</span>
-            <span aria-hidden="true">→</span>
-          </button>
-        </div>
-
-        <!-- 4. CONFIRMAÇÃO EM TICKET VIP -->
-        <div id="confirmacao" class="screen hidden-screen flex-1 p-6 flex flex-col items-center justify-between text-center">
-          
-          <div class="w-full mt-2">
-            <div class="w-16 h-16 rounded-3xl flex items-center justify-center mx-auto mb-3 shadow-inner scale-in" style="background: rgba(46,230,168,.14); border: 1px solid rgba(46,230,168,.35);">
-              <span class="font-heading text-2xl font-bold" style="color: #0d7a5f;">OK</span>
-            </div>
-            <h2 class="font-heading text-2xl font-black text-slate-800 tracking-tight">Horário Garantido!</h2>
-            <p class="text-slate-400 text-xs mt-0.5">O atendimento do seu pet já está na nossa agenda oficial.</p>
-          </div>
-          
-          <div class="lp-card w-full p-5 text-left space-y-2.5 my-auto relative overflow-hidden ticket-cutout" style="background: linear-gradient(180deg, #fff, var(--lavapet-rose));">
-            <div class="flex items-center justify-between border-b border-dashed pb-2.5" style="border-color: var(--lavapet-line);">
-              <div>
-                <span class="text-[10px] uppercase font-bold tracking-wider" style="color: var(--lavapet-wine);">COMPROVANTE DIGITAL</span>
-                <p class="font-heading font-extrabold text-slate-800 text-base" id="cPet"></p>
-              </div>
-              <span class="text-xs font-mono font-bold px-2 py-1 rounded-lg lp-chip" id="cCodigo">#PET-000</span>
-            </div>
-
-            <!-- Slot OTP do código (revisar/ditar sem sair do ticket) -->
-            <div class="pt-1">
-              <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Código de retirada</p>
-              <div id="otpCodigoBox" class="flex items-center gap-1.5"></div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2 text-xs pt-1">
-              <div>
-                <span class="text-slate-400 text-[10px] block">Serviço Especial</span>
-                <span id="cServico" class="font-extrabold" style="color: var(--lavapet-wine);"></span>
-              </div>
-              <div class="text-right">
-                <span class="text-slate-400 text-[10px] block">Data & Hora</span>
-                <span id="cDataHora" class="font-extrabold text-slate-800"></span>
-              </div>
-            </div>
-
-            <div class="pt-2 flex items-center justify-between text-[11px] text-slate-500" style="border-top: 1px solid var(--lavapet-line);">
-              <span>Status: <strong class="font-bold" style="color: #0d7a5f;">Confirmado</strong></span>
-              <span class="text-[10px] text-slate-400" id="cEmpresa" data-empresa-nome>Lava Pet Spa</span>
-            </div>
-
-            <!-- Sinal via Pix (só aparece se o gestor configurou a chave) -->
-            <div id="boxPixSinal" class="hidden pt-2 border-t border-dashed border-slate-300 bg-white/60 rounded-xl p-2.5"></div>
-          </div>
-          
-          <div class="w-full space-y-2">
-            <button onclick="compartilharWhatsApp()" class="w-full py-3 rounded-2xl font-bold text-xs transition-all card-touch flex items-center justify-center gap-1.5 border" style="background: rgba(46,230,168,.14); color: #0d7a5f; border-color: rgba(46,230,168,.35);">
-              <span>Enviar comprovante pelo WhatsApp</span>
-            </button>
-            <button onclick="novoAgendamentoCliente()" class="lp-btn-ghost w-full py-3 rounded-2xl text-xs transition-all card-touch">
-              Fazer Outro Agendamento
-            </button>
-            <p class="text-center text-[9px] text-slate-400 pt-1">Sujeito à <a href="privacidade.html" target="_blank" class="underline">Política de Privacidade</a>.</p>
-          </div>
-
-        </div>
-
-      </div>
+    <div id="progressBar" class="hidden">
+      <ol class="etapas" aria-label="Etapas do agendamento">
+        <li class="etapas-trilho" aria-hidden="true"><i id="progressFill"></i></li>
+        <li class="etapa" id="step1"><b>1</b>Você</li>
+        <li class="etapa" id="step2"><b>2</b>Pet</li>
+        <li class="etapa" id="step3"><b>3</b>Horário</li>
+      </ol>
     </div>
 
+    <main class="palco">
+      <!-- 0. ABERTURA -->
+      <div id="splash" class="screen active-screen">
+        <div class="emblema"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><ellipse cx="4.8" cy="11" rx="2" ry="2.7"/><ellipse cx="9.2" cy="6.2" rx="2.1" ry="2.9"/><ellipse cx="14.8" cy="6.2" rx="2.1" ry="2.9"/><ellipse cx="19.2" cy="11" rx="2" ry="2.7"/><path d="M12 11.2c-3 0-6 3.4-6 6.2 0 1.8 1.3 2.8 3 2.8 1.2 0 2-.5 3-.5s1.8.5 3 .5c1.7 0 3-1 3-2.8 0-2.8-3-6.2-6-6.2z"/></svg></div>
+        <p class="topo-nome" data-empresa-nome>Lava Pet</p>
+        <p class="txt-2">Abrindo a agenda...</p>
+      </div>
+
+      <!-- 1. IDENTIFICAÇÃO DO TUTOR -->
+      <div id="login" class="screen hidden-screen">
+        <div>
+          <h1 id="welcomeTitle">Seja bem-vindo!</h1>
+          <p id="welcomeDesc" class="txt-2">Identifique-se para garantir o melhor horário do seu pet.</p>
+        </div>
+
+        <div id="loginForm" class="pilha">
+          <div>
+            <label class="lp-label" for="tutorNome">Seu nome completo</label>
+            <input type="text" id="tutorNome" autocomplete="name" placeholder="Ex: Rodrigo Mendes" class="lp-input">
+            <p id="errNome" class="msg-erro hidden">Por favor, preencha seu nome.</p>
+          </div>
+          <div>
+            <label class="lp-label" for="tutorTelefone">WhatsApp de contato</label>
+            <input type="tel" id="tutorTelefone" autocomplete="tel-national" placeholder="(00) 00000-0000" maxlength="15" class="lp-input">
+            <p id="errTelefone" class="msg-erro hidden">Digite um telefone válido com DDD.</p>
+          </div>
+          <div>
+            <label class="consentimento">
+              <input type="checkbox" id="consentLGPD">
+              <span>Li e aceito a <a href="privacidade.html" target="_blank">Política de Privacidade</a> e o uso dos meus dados para o agendamento (LGPD).</span>
+            </label>
+            <p id="errConsentLGPD" class="msg-erro hidden">É preciso aceitar a Política de Privacidade.</p>
+          </div>
+          <button type="button" id="btnLogout" onclick="limparSessao()" class="lp-btn-texto hidden">Não é você? Trocar de tutor</button>
+        </div>
+
+        <div class="acao">
+          <button type="button" id="btnAvancarLogin" onclick="validarLogin()" class="lp-btn-wine larga">Continuar para o pet</button>
+        </div>
+      </div>
+
+      <!-- 2. PET E SERVIÇO -->
+      <div id="novoPet" class="screen hidden-screen">
+        <div class="tela-topo">
+          <button type="button" onclick="voltarPara('login')" class="btn-redondo" aria-label="Voltar"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 19l-7-7 7-7"/></svg></button>
+          <h2>Quem vamos cuidar?</h2>
+        </div>
+
+        <div class="pilha">
+          <div>
+            <label class="lp-label" for="petNome">Nome do pet</label>
+            <input id="petNome" placeholder="Ex: Bob" class="lp-input">
+            <p id="errPetNome" class="msg-erro hidden">Qual é o nome do pet?</p>
+          </div>
+          <div>
+            <label class="lp-label" for="petRaca">Raça (opcional)</label>
+            <input id="petRaca" placeholder="Ex: Golden" class="lp-input">
+          </div>
+          <div>
+            <p class="lp-label" id="rotuloServico">Escolha o serviço</p>
+            <!-- Preenchido com os serviços da loja -->
+            <div class="servicos" id="servicosContainer" role="radiogroup" aria-labelledby="rotuloServico"></div>
+            <p id="errPetServico" class="msg-erro hidden">Por favor, escolha um dos serviços.</p>
+          </div>
+        </div>
+
+        <div class="acao">
+          <button type="button" onclick="salvarPet()" class="lp-btn-wine larga">Escolher data e horário</button>
+        </div>
+      </div>
+
+      <!-- 3. DATA E HORÁRIO -->
+      <div id="agendamento" class="screen hidden-screen">
+        <div class="tela-topo">
+          <button type="button" onclick="voltarPara('novoPet')" class="btn-redondo" aria-label="Voltar"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 19l-7-7 7-7"/></svg></button>
+          <h2>Data e horário</h2>
+          <span class="lp-chip" id="chipPetSelecionado">Pet</span>
+        </div>
+
+        <div class="pilha">
+          <div>
+            <div class="linha-entre" style="margin-bottom:.9rem;">
+              <label class="lp-label" style="margin-bottom:0;" for="date">Escolha o dia</label>
+              <input id="date" type="date" onchange="aoMudarDataManual(this.value)" class="lp-input campo-data">
+            </div>
+            <div class="dias" id="pilulasDiasContainer" role="tablist" aria-label="Próximos dias"></div>
+          </div>
+
+          <div>
+            <div class="linha-entre" style="margin-bottom:.9rem;">
+              <p class="lp-label" style="margin-bottom:0;">Horários</p>
+              <p class="legenda"><span>Livre</span><s>Ocupado</s></p>
+            </div>
+            <div id="horarios" class="horas" role="radiogroup" aria-label="Horários disponíveis"></div>
+            <p id="avisoDataBloqueada" class="aviso hidden" style="margin-top:1rem;"></p>
+            <p id="errHorario" class="msg-erro hidden">Por favor, toque em um dos horários livres acima.</p>
+          </div>
+        </div>
+
+        <div class="acao pilha">
+          <p id="boxResumoAgendamento" class="neu-poco resumo" aria-live="polite"><span id="txtResumoAgendamento">Toque em um dos horários livres</span></p>
+          <button type="button" id="btnConfirmarAgendamento" onclick="finalizar()" class="lp-btn-wine larga">Confirmar agendamento</button>
+        </div>
+      </div>
+
+      <!-- 4. COMPROVANTE -->
+      <div id="confirmacao" class="screen hidden-screen">
+        <div style="display:grid;justify-items:center;gap:.4rem;padding-top:1rem;text-align:center;">
+          <div class="emblema p ok" style="margin-bottom:.6rem;"><svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+          <h2>Horário garantido!</h2>
+          <p class="txt-2">O atendimento já está na agenda da loja.</p>
+        </div>
+
+        <div class="lp-card recibo">
+          <div>
+            <p class="txt-2" style="text-align:center;margin-bottom:.6rem;">Código de retirada <span id="cCodigo" class="txt" style="font-weight:800;">#PET-000</span></p>
+            <div id="otpCodigoBox" class="otp" aria-hidden="true"></div>
+          </div>
+          <dl>
+            <div><dt>Pet</dt><dd id="cPet"></dd></div>
+            <div><dt>Serviço</dt><dd id="cServico"></dd></div>
+            <div><dt>Data e hora</dt><dd id="cDataHora"></dd></div>
+            <div><dt>Loja</dt><dd id="cEmpresa" data-empresa-nome>Lava Pet</dd></div>
+            <div><dt>Status</dt><dd class="txt-ok">Confirmado</dd></div>
+          </dl>
+          <!-- Sinal via Pix (só aparece se o gestor configurou a chave) -->
+          <div id="boxPixSinal" class="neu-poco pix hidden"></div>
+        </div>
+
+        <div class="acao pilha">
+          <button type="button" onclick="compartilharWhatsApp()" class="lp-btn-ghost ok larga">Enviar comprovante pelo WhatsApp</button>
+          <button type="button" onclick="novoAgendamentoCliente()" class="lp-btn-texto">Fazer outro agendamento</button>
+        </div>
+      </div>
+    </main>
   </div>
 
   <script src="script.js"></script>

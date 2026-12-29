@@ -7,7 +7,7 @@ let petDados = { nome: '', raca: '', servico: '', preco: 0 };
 let horariosOcupados = [];
 let horarioSelecionado = "";
 let dataSelecionada = "";
-let lampOn = true; // true = Luz Acesa (Modo Claro) | false = Luz Apagada (Modo Escuro)
+let temaClaro = true;
 let ultimoAgendamento = null;
 let tentativaReserva = null; // { chave, id }: reenviar a mesma reserva não cria outra
 
@@ -35,24 +35,6 @@ function getAudioContext() {
   return audioCtx;
 }
 
-function somClickMecanico() {
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(160, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(35, ctx.currentTime + 0.06);
-    gain.gain.setValueAtTime(0.2, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.06);
-  } catch (e) {}
-}
-
 function somPopSuave() {
   try {
     const ctx = getAudioContext();
@@ -73,73 +55,18 @@ function somPopSuave() {
 
 
 // ===================================================
-//   2. LÂMPADA COMO INTERRUPTOR DE MODO CLARO / ESCURO
+//   2. TEMA CLARO / ESCURO
 // ===================================================
 
-function alternarLuzETema(forcarEstado) {
-  lampOn = forcarEstado !== undefined ? forcarEstado : !lampOn;
-  
-  const lampGlow = document.getElementById('lampGlow');
-  const lampBeam = document.getElementById('lampBeam');
-  const badgeTema = document.getElementById('badgeTema');
-  const body = document.body;
-
-  if (lampOn) {
-    // MODO CLARO
-    body.classList.remove('dark-theme');
-    
-    if (lampGlow) { lampGlow.classList.remove('opacity-0'); lampGlow.classList.add('opacity-100'); }
-    if (lampBeam) { lampBeam.classList.remove('opacity-0'); lampBeam.classList.add('opacity-95'); }
-    
-    if (badgeTema) {
-      badgeTema.innerText = "Modo claro";
-      badgeTema.className = "lp-chip";
-    }
-  } else {
-    // MODO ESCURO
-    body.classList.add('dark-theme');
-    
-    if (lampGlow) { lampGlow.classList.remove('opacity-100'); lampGlow.classList.add('opacity-0'); }
-    if (lampBeam) { lampBeam.classList.remove('opacity-95'); lampBeam.classList.add('opacity-0'); }
-    
-    if (badgeTema) {
-      badgeTema.innerText = "Modo escuro";
-      badgeTema.className = "lp-chip";
-    }
-  }
-
-  // Salva a preferência
-  localStorage.setItem('lavapet_theme', lampOn ? 'light' : 'dark');
-}
-
-function puxarCordinha() {
-  somClickMecanico();
-  alternarLuzETema();
-
-  // Esconder a dica após o primeiro puxão
-  const dica = document.getElementById('dicaLampada');
-  if (dica) {
-    dica.style.opacity = '0';
-    setTimeout(() => dica.remove(), 700);
-  }
+function alternarLuzETema(claro = !temaClaro) {
+  temaClaro = claro;
+  document.body.classList.toggle('dark-theme', !claro);
+  document.getElementById('badgeTema').setAttribute('aria-label', claro ? 'Usar tema escuro' : 'Usar tema claro');
+  localStorage.setItem('lavapet_theme', claro ? 'light' : 'dark');
 }
 
 function inicializarTema() {
-  const temaSalvo = localStorage.getItem('lavapet_theme');
-  if (temaSalvo === 'dark') {
-    alternarLuzETema(false);
-  } else {
-    alternarLuzETema(true);
-  }
-
-  // Dica sutil some automaticamente após 4.5 segundos
-  setTimeout(() => {
-    const dica = document.getElementById('dicaLampada');
-    if (dica) {
-      dica.style.opacity = '0';
-      setTimeout(() => dica.remove(), 700);
-    }
-  }, 4500);
+  alternarLuzETema(localStorage.getItem('lavapet_theme') !== 'dark');
 }
 
 
@@ -226,23 +153,6 @@ function animarOrbitaSlot(slotElement, { voltas = 360, duracao = 1300, raio = 21
   });
 }
 
-// Lâmpada como STATUS (além do tema): ok / atendimento / erro.
-// Base neutra vinho/creme; --ok/--bad só para veredito.
-function definirStatusLampada(status) {
-  const cord = document.getElementById('lampCord');
-  if (!cord) return;
-  cord.dataset.status = status || '';
-  try {
-    const hub = document.querySelector('#splash .orbit__hub');
-    if (hub) {
-      if (status === 'erro') { hub.style.background = 'var(--bad)'; hub.style.boxShadow = '0 0 12px var(--bad), 0 0 24px var(--bad)'; }
-      else if (status === 'atendimento') { hub.style.background = '#f59e0b'; hub.style.boxShadow = '0 0 12px #f59e0b, 0 0 24px #f59e0b'; }
-      else { hub.style.background = 'var(--ok)'; hub.style.boxShadow = '0 0 12px var(--ok), 0 0 24px var(--ok)'; }
-    }
-  } catch (e) {}
-}
-
-
 // ===================================================
 //   5. MÁSCARA INTELIGENTE & VALIDAÇÕES
 // ===================================================
@@ -267,13 +177,11 @@ function mostrarErro(inputId, msgId, show) {
 
   if (show) {
     msgEl.classList.remove('hidden');
-    inputEl.classList.add('border-[--bad]', 'input-error', 'shake-error');
-    inputEl.classList.remove('border-slate-200');
+    inputEl.classList.add('input-error', 'shake-error');
     setTimeout(() => inputEl.classList.remove('shake-error'), 350);
   } else {
     msgEl.classList.add('hidden');
-    inputEl.classList.remove('border-[--bad]', 'input-error', 'shake-error');
-    inputEl.classList.add('border-slate-200');
+    inputEl.classList.remove('input-error', 'shake-error');
   }
 }
 
@@ -294,6 +202,7 @@ function goTo(screen, stepIndex) {
     target.classList.remove('hidden-screen');
     target.classList.add('active-screen');
   }
+  window.scrollTo(0, 0);
 
   const progressBar = document.getElementById('progressBar');
   if (screen === 'splash' || screen === 'confirmacao') {
@@ -319,35 +228,13 @@ function voltarPara(screen) {
 }
 
 function atualizarProgresso(step) {
-  const fill = document.getElementById('progressFill');
-  if (fill) {
-    if (step === 1) fill.style.width = '0%';
-    if (step === 2) fill.style.width = '50%';
-    if (step === 3) fill.style.width = '100%';
-  }
-
-  // Stepper novo (orbit.css): .lp-step.done / .now
-  for (let i = 1; i <= 4; i++) {
-    const bar = document.getElementById(`lpStep${i}`);
-    if (bar) {
-      bar.classList.toggle('done', i < step || (step === 4 && i <= 4));
-      bar.classList.toggle('now', i === step && step < 4);
-    }
-  }
-
+  document.getElementById('progressFill').style.width = `${(step - 1) * 50}%`;
   for (let i = 1; i <= 3; i++) {
     const el = document.getElementById(`step${i}`);
-    if (el) {
-      if (i <= step) {
-        el.style.background = 'linear-gradient(135deg, var(--lavapet-wine), var(--lavapet-wine-dark))';
-        el.style.color = '#fff';
-        el.classList.remove('bg-slate-100', 'text-slate-400');
-      } else {
-        el.style.background = '';
-        el.style.color = '';
-        el.classList.add('bg-slate-100', 'text-slate-400');
-      }
-    }
+    el.classList.toggle('feita', i < step);
+    el.classList.toggle('atual', i === step);
+    if (i === step) el.setAttribute('aria-current', 'step');
+    else el.removeAttribute('aria-current');
   }
 }
 
@@ -428,21 +315,6 @@ function checarSessao() {
 // ===================================================
 //   8. CADASTRO DO PET & SERVIÇOS
 // ===================================================
-function reagirNomePet(nome) {
-  const mascote = document.getElementById('petMascote');
-  if (!mascote) return;
-
-  const estados = ['Calmo', 'Atento', 'Curioso', 'Pronto', 'Cuidado'];
-  if (nome.length > 0) {
-    const indice = Math.abs(nome.charCodeAt(0)) % estados.length;
-    mascote.innerText = estados[indice];
-    mascote.classList.add('scale-125');
-    setTimeout(() => mascote.classList.remove('scale-125'), 200);
-  } else {
-    mascote.innerText = 'Pet';
-  }
-}
-
 function selecionarServico(indice, elemento) {
   const servico = obterConfig().servicos[indice];
   if (!servico) return;
@@ -454,17 +326,7 @@ function selecionarServico(indice, elemento) {
   petDados.preco = preco;
   mostrarErro('servicosContainer', 'errPetServico', false);
 
-  document.querySelectorAll('.servico-card').forEach(card => {
-    card.style.borderColor = '';
-    card.style.boxShadow = '';
-    card.style.transform = '';
-    card.setAttribute('aria-checked', 'false');
-    card.classList.remove('scale-[1.01]');
-  });
-
-  elemento.style.borderColor = 'var(--lavapet-wine)';
-  elemento.style.boxShadow = '0 12px 28px rgba(132,54,76,.18), inset 0 0 0 1px rgba(132,54,76,.10)';
-  elemento.classList.add('scale-[1.01]');
+  document.querySelectorAll('.servico-card').forEach(card => card.setAttribute('aria-checked', 'false'));
   elemento.setAttribute('aria-checked', 'true');
 }
 
@@ -540,27 +402,13 @@ function gerarPilulasDias() {
     const isAtivo = dataIso === dataSelecionada;
 
     const pilula = document.createElement('button');
-    pilula.className = `flex flex-col items-center justify-center min-w-[58px] py-2 px-1.5 rounded-2xl border transition-all text-xs card-touch ${
-      isAtivo
-        ? 'text-white border-transparent shadow-md font-black scale-[1.02]'
-        : 'text-slate-700 font-bold'
-    }`;
-    if (isAtivo) {
-      pilula.style.background = 'linear-gradient(135deg, var(--lavapet-wine), var(--lavapet-wine-dark))';
-      pilula.style.boxShadow = '0 8px 18px rgba(132,54,76,.3)';
-      pilula.style.borderColor = 'transparent';
-    } else {
-      pilula.style.background = '#fff';
-      pilula.style.borderColor = 'var(--lavapet-line)';
-    }
+    pilula.type = 'button';
+    pilula.className = 'dia card-touch';
     pilula.setAttribute('role', 'tab');
     pilula.setAttribute('aria-selected', isAtivo ? 'true' : 'false');
     pilula.setAttribute('aria-label', `${nomeSemana}, dia ${diaMes}${isAtivo ? ', selecionado' : ''}`);
     
-    pilula.innerHTML = `
-      <span class="text-[9px] uppercase tracking-tighter opacity-80">${nomeSemana}</span>
-      <span class="text-sm font-extrabold mt-0.5">${diaMes}</span>
-    `;
+    pilula.innerHTML = `${nomeSemana}<b>${diaMes}</b>`;
 
     pilula.onclick = () => {
       somPopSuave();
@@ -618,18 +466,19 @@ function gerarHorarios() {
     if ((ocupado || indisponivel) && !isSelecionado) {
       btn.disabled = true;
       btn.innerText = hora;
-      btn.className = "slot-btn busy card-touch";
+      btn.className = 'slot-btn busy';
+      btn.setAttribute('aria-label', `Horário ${hora}, ocupado`);
       btn.setAttribute('aria-disabled', 'true');
     } else if (isSelecionado) {
-      btn.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-white"></span> <span>${hora}</span>`;
-      btn.className = "slot-btn sel card-touch scale-[1.02] flex items-center justify-center gap-1.5";
+      btn.innerText = hora;
+      btn.className = 'slot-btn sel card-touch';
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', 'true');
       btn.setAttribute('aria-label', `Horário ${hora}, selecionado`);
       btn.onclick = () => selecionarHorario(hora);
     } else {
-      btn.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-[--ok]"></span> <span>${hora}</span>`;
-      btn.className = "slot-btn card-touch flex items-center justify-center gap-1.5";
+      btn.innerText = hora;
+      btn.className = 'slot-btn card-touch';
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', 'false');
       btn.setAttribute('aria-label', `Horário ${hora}, livre`);
@@ -669,12 +518,9 @@ function atualizarTextoResumo() {
   if (horarioSelecionado) {
     const partes = (dataSelecionada || getHojeLocalString()).split('-');
     const dataFormatada = partes.length === 3 ? `${partes[2]}/${partes[1]}` : dataSelecionada;
-    resumoEl.innerText = `Data: ${dataFormatada} às ${horarioSelecionado}`;
-    resumoEl.className = "font-black text-xs flex items-center gap-1";
-    resumoEl.style.color = 'var(--lavapet-wine)';
+    resumoEl.innerHTML = `Selecionado: <strong>${escaparHtml(dataFormatada)} às ${escaparHtml(horarioSelecionado)}</strong>`;
   } else {
-    resumoEl.innerText = "Toque em um dos horários livres acima";
-    resumoEl.className = "font-bold text-slate-400 text-[11px]";
+    resumoEl.innerText = 'Toque em um dos horários livres';
   }
 }
 
@@ -774,7 +620,7 @@ async function finalizar() {
   const textoOriginal = btnFinalizar.innerHTML;
   
   btnFinalizar.innerHTML = `
-    <div class="orbit orbit--mini -my-2 mr-1">
+    <div class="orbit orbit--mini">
       <svg class="orbit__ring" viewBox="0 0 100 100">
         <circle class="orbit__path" cx="50" cy="50" r="42"/>
       </svg>
@@ -784,7 +630,6 @@ async function finalizar() {
     <span>Garantindo seu horário...</span>
   `;
   btnFinalizar.disabled = true;
-  definirStatusLampada('atendimento');
   animarOrbitaSlot(document.getElementById('orbitBtn'), { duracao: 900, raio: 12 });
 
   try {
@@ -847,10 +692,10 @@ async function finalizar() {
       if (cfg.pix.chave) {
         const sinal = Math.round(petDados.preco * (cfg.pix.sinal / 100) * 100) / 100;
         boxPix.innerHTML = `
-          <p class="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Sinal de reserva (Pix)</p>
-          <p class="text-xs text-slate-700 font-semibold">R$ ${sinal} para ${escaparHtml(cfg.pix.nome || cfg.nome)}</p>
-          <p class="text-[11px] font-mono font-bold mt-0.5 break-all" style="color: var(--lavapet-wine);">${escaparHtml(cfg.pix.chave)}</p>
-          <button onclick="copiarChavePix()" class="lp-btn-wine mt-1.5 text-[10px] px-2.5 py-1">Copiar chave</button>`;
+          <p class="txt-2">Sinal de reserva por Pix</p>
+          <p><b>R$ ${sinal}</b> para ${escaparHtml(cfg.pix.nome || cfg.nome)}</p>
+          <strong>${escaparHtml(cfg.pix.chave)}</strong>
+          <button type="button" onclick="copiarChavePix()" class="lp-btn-ghost">Copiar chave</button>`;
         boxPix.classList.remove('hidden');
       } else {
         boxPix.classList.add('hidden');
@@ -858,7 +703,6 @@ async function finalizar() {
     }
     
     goTo('confirmacao');
-    definirStatusLampada('ok');
     renderizarOtpCodigo(codigoReservaFinal);
 
     setTimeout(() => {
@@ -866,7 +710,6 @@ async function finalizar() {
     }, 250);
 
   } catch (e) {
-    definirStatusLampada('erro');
     alert("Erro ao confirmar horário. Tente novamente.");
   } finally {
     btnFinalizar.innerHTML = textoOriginal;
@@ -915,7 +758,6 @@ async function reservarNoServidor(data) {
     return payload.appointment;
   }
 
-  definirStatusLampada('erro');
   const recusado = res && (res.status === 400 || res.status === 409) && payload && payload.error;
   const limite = res && res.status === 429 && payload && payload.error;
   alert(recusado || limite ? payload.error : naoConfirmado);
@@ -958,29 +800,13 @@ function novoAgendamentoCliente() {
   renderizarServicosPortal();
   document.getElementById('petNome').value = '';
   document.getElementById('petRaca').value = '';
-  definirStatusLampada('');
   goTo('novoPet', 2);
 }
 
-// Slot OTP do código #PET-XXXX (mesma linguagem da órbita).
-// Permite revisar/ditar o código sem sair do ticket.
+// Código em destaque, para mostrar no balcão.
 function renderizarOtpCodigo(codigo) {
-  const box = document.getElementById('otpCodigoBox');
-  if (!box) return;
-  const digitos = String(codigo || '').replace(/[^A-Za-z0-9]/g, '').slice(-4).padStart(4, '0').split('');
-  box.innerHTML = digitos.map((d, i) =>
-    `<input class="otp-slot" maxlength="1" inputmode="text" autocomplete="one-time-code" data-otp="${i}" value="${d}" aria-label="Dígito ${i + 1} do código">`
-  ).join('');
-  const inputs = [...box.querySelectorAll('[data-otp]')];
-  inputs.forEach((inp, i) => {
-    inp.addEventListener('input', () => {
-      inp.value = inp.value.replace(/[^A-Za-z0-9]/g, '').slice(-1);
-      if (inp.value && inputs[i + 1]) inputs[i + 1].focus();
-    });
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Backspace' && !inp.value && inputs[i - 1]) inputs[i - 1].focus();
-    });
-  });
+  const digitos = String(codigo || '').replace(/[^A-Za-z0-9]/g, '').slice(-4).split('');
+  document.getElementById('otpCodigoBox').innerHTML = digitos.map(d => `<span class="otp-slot">${d}</span>`).join('');
 }
 
 // ===================================================
@@ -1003,19 +829,13 @@ function renderizarServicosPortal() {
   const cfg = obterConfig();
   const container = document.getElementById('servicosContainer');
   if (!container) return;
-  const iniciais = ['BANHO', 'TOSA', 'COMBO'];
   container.innerHTML = cfg.servicos.map((s, i) => `
-    <div onclick="selecionarServico(${i}, this)" role="radio" aria-checked="false" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarServico(${i}, this)}" class="servico-card card-touch p-3.5 rounded-2xl bg-white flex items-center justify-between cursor-pointer relative overflow-hidden group" style="border: 1px solid var(--lavapet-line);">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-[9px] font-black shadow-inner group-hover:scale-110 transition-transform" style="background: var(--lavapet-rose); color: var(--lavapet-wine);">
-          ${iniciais[i % iniciais.length]}
-        </div>
-        <div>
-          <p class="font-extrabold text-slate-800 text-xs">${escaparHtml(s.nome)}</p>
-          <p class="text-slate-400 text-[10px]">${escaparHtml(s.descricao)}${s.duracao ? ` - ${Number(s.duracao)} min` : ''}</p>
-        </div>
+    <div onclick="selecionarServico(${i}, this)" role="radio" aria-checked="${s.nome === petDados.servico}" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selecionarServico(${i}, this)}" class="servico-card card-touch">
+      <div>
+        <p class="servico-nome">${escaparHtml(s.nome)}</p>
+        <p class="servico-desc">${escaparHtml(s.descricao)}${s.duracao ? `${s.descricao ? ' · ' : ''}${Number(s.duracao)}&nbsp;min` : ''}</p>
       </div>
-      <span class="text-xs font-black px-2.5 py-1 rounded-full whitespace-nowrap lp-chip">R$ ${Number(s.preco)}</span>
+      <span class="servico-preco">R$&nbsp;${Number(s.preco)}</span>
     </div>`).join('');
 }
 
@@ -1065,9 +885,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   aplicarIdentidadePortal();
   renderizarServicosPortal();
 
-  const splashSlot = document.getElementById('splashSlot');
-  if (splashSlot) animarOrbitaSlot(splashSlot);
-
   const inputTel = document.getElementById('tutorTelefone');
   if (inputTel) {
     inputTel.addEventListener('input', (e) => {
@@ -1089,5 +906,5 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   setTimeout(() => {
     goTo('login', 1);
-  }, 2200);
+  }, 600);
 });

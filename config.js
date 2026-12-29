@@ -113,14 +113,40 @@ function dataDisponivel(dataISO, config) {
 }
 
 // Cor da marca em todas as telas; o tom escuro (hover, gradiente) sai da mesma cor.
+function luminancia(rgb) {
+  const [r, g, b] = rgb.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contraste(a, b) {
+  const [x, y] = [luminancia(a), luminancia(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// Aproxima a cor do preto ou do branco até dar leitura (4,5:1) sobre o fundo.
+function corLegivel(rgb, fundo, destino) {
+  let cor = rgb;
+  for (let i = 0; i < 20 && contraste(cor, fundo) < 4.5; i++) {
+    cor = cor.map(v => Math.round(v + (destino - v) * 0.12));
+  }
+  return cor;
+}
+
 function aplicarCorDaMarca(cor) {
   if (!/^#[0-9a-fA-F]{6}$/.test(cor || '')) return;
-  const escura = '#' + [1, 3, 5]
-    .map(i => Math.round(parseInt(cor.slice(i, i + 2), 16) * 0.8).toString(16).padStart(2, '0')).join('');
+  const rgb = [1, 3, 5].map(i => parseInt(cor.slice(i, i + 2), 16));
+  const hex = valores => '#' + valores.map(v => v.toString(16).padStart(2, '0')).join('');
+  const branco = [255, 255, 255];
+  const tinta = [47, 40, 51];
+  const letra = contraste(rgb, branco) >= contraste(rgb, tinta) ? branco : tinta;
+  const fundo = corLegivel(rgb, letra, letra === branco ? 0 : 255);
   const raiz = document.documentElement.style;
-  raiz.setProperty('--brand', cor);
-  raiz.setProperty('--lavapet-wine', cor);
-  raiz.setProperty('--lavapet-wine-dark', escura);
+  raiz.setProperty('--lavapet-wine', hex(fundo));
+  // O degradê se afasta da cor da letra, para o contraste nunca cair.
+  raiz.setProperty('--lavapet-wine-dark', hex(fundo.map(v => Math.round(letra === branco ? v * 0.8 : v + (255 - v) * 0.2))));
+  raiz.setProperty('--sobre-marca', hex(letra));
+  raiz.setProperty('--marca-texto-claro', hex(corLegivel(rgb, [232, 229, 234], 0)));
+  raiz.setProperty('--marca-texto-escuro', hex(corLegivel(rgb, [43, 39, 46], 255)));
 }
 
 // Formata data ISO para texto brasileiro curto

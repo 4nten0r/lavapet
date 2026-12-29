@@ -73,7 +73,7 @@ async function realizarLogin(e) {
     return;
   }
 
-  btn.innerHTML = `<span class="animate-pulse">Validando credenciais...</span>`;
+  btn.innerHTML = `Entrando...`;
   btn.disabled = true;
 
   try {
@@ -129,8 +129,7 @@ function renderizarSeletorPetshop() {
     .join('');
 
   container.innerHTML = `
-    <label class="block text-[10px] uppercase tracking-[0.18em] text-slate-400 mb-1.5">Petshop</label>
-    <select id="petshopSelector" class="w-full rounded-xl border border-white/10 bg-slate-900/80 text-slate-100 text-xs p-2.5 outline-none">
+    <select id="petshopSelector" aria-label="Petshop" class="neu-campo w-40">
       ${options}
     </select>
   `;
@@ -230,17 +229,6 @@ function mostrarDashboard() {
   document.getElementById('authScreen').classList.add('hidden');
   document.getElementById('dashboardScreen').classList.remove('hidden');
 
-  // Órbita do dashboard (mesma linguagem do portal, versão mini)
-  try {
-    const slot = document.getElementById('dashOrbitSlot');
-    if (slot && slot.animate && !slot.getAnimations().length) {
-      slot.animate([
-        { transform: 'rotate(0deg) translate(12px, 0px)' },
-        { transform: 'rotate(360deg) translate(12px, 0px)' }
-      ], { duration: 1600, iterations: Infinity, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
-    }
-  } catch (e) {}
-
   // Iniciar relógio e carregar dados reais
   iniciarRelogio();
   document.getElementById('btnConfiguracoes').classList.toggle('hidden', !podeAdministrar());
@@ -316,13 +304,13 @@ function atualizarBotaoNotificacao(ativo) {
   const btn = document.getElementById('btnAlertaDono');
   const txt = document.getElementById('textoAlertaSino');
   if (ativo) {
-    btn.className = "lp-btn-wine flex items-center gap-1.5 px-3 py-1.5 text-xs card-touch";
+    btn.className = "lp-btn-wine card-touch";
     btn.setAttribute('aria-pressed', 'true');
-    txt.innerText = "Alertas Ativos";
+    txt.innerText = "Alertas ativos";
   } else {
-    btn.className = "lp-btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs card-touch";
+    btn.className = "lp-btn-ghost card-touch";
     btn.setAttribute('aria-pressed', 'false');
-    txt.innerText = "Ativar Alertas";
+    txt.innerText = "Ativar alertas";
   }
 }
 
@@ -544,95 +532,41 @@ function renderizarListaFiltrada() {
     const linkWhats = `https://api.whatsapp.com/send?phone=55${foneLimpo}&text=${msgWhats}`;
     const itemId = escaparHtml(JSON.stringify(String(item.id)));
 
-    // Cor do status (design system: .st-confirm/.st-doing/.st-done)
+    // Cor do status (.st-* em orbit.css)
     let corBadge = "st st-confirm";
-    let corBorda = "border-l-[#0d7a5f]";
-    if (item.status === 'Em Atendimento') {
-      corBadge = "st st-doing";
-      corBorda = "border-l-amber-500";
-    } else if (item.status === 'Concluído') {
-      corBadge = "st st-done";
-      corBorda = "border-l-[#84364c]";
-    } else if (item.status === 'Cancelado') {
-      corBadge = "st";
-      corBorda = "border-l-[--bad]";
-    }
+    if (item.status === 'Em Atendimento') corBadge = "st st-doing";
+    else if (item.status === 'Concluído') corBadge = "st st-done";
+    else if (item.status === 'Cancelado') corBadge = "st";
 
     return `
-      <div class="glass-panel p-4 rounded-2xl border border-white/5 border-l-4 ${corBorda} shadow-lg transition-all flex flex-col justify-between gap-3 card-touch">
-        
-        <!-- Topo do Card -->
-        <div class="flex items-start justify-between">
-          <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-xl bg-slate-800/90 border border-white/10 flex flex-col items-center justify-center font-mono shadow-inner">
-              <span class="text-xs font-extrabold text-white">${escaparHtml(item.hora)}</span>
-              <span class="text-[9px] text-slate-400">HORA</span>
-            </div>
-            <div>
-              <h4 class="font-extrabold text-white text-sm flex items-center gap-1.5">
-                ${escaparHtml(item.pet)}
-                ${item.raca ? `<span class="text-[10px] font-normal text-slate-400">(${escaparHtml(item.raca)})</span>` : ''}
-              </h4>
-              <p class="text-xs font-semibold mt-0.5" style="color: var(--lavapet-wine);">
-                ${escaparHtml(item.servico)} • <span style="color: var(--lavapet-ink); font-weight: 800;">R$ ${Number(item.preco) || 0}</span>
-              </p>
-            </div>
+      <article class="neu p-5 flex flex-col gap-4">
+        <div class="flex items-start gap-4">
+          <span class="neu-poco px-3 py-2 text-lg font-extrabold">${escaparHtml(item.hora)}</span>
+          <div class="flex-1 min-w-0">
+            <h4 class="text-lg font-extrabold leading-tight break-words">${escaparHtml(item.pet)}${item.raca ? ` <span class="text-sm font-normal txt-2">(${escaparHtml(item.raca)})</span>` : ''}</h4>
+            <p class="text-sm">${escaparHtml(item.servico)} · <b>R$&nbsp;${Number(item.preco) || 0}</b></p>
           </div>
+          <span class="${corBadge}">${escaparHtml(item.status)}</span>
+        </div>
 
-          <span class="${corBadge}">
-            ${escaparHtml(item.status)}
+        <p class="flex flex-wrap justify-between gap-x-4 text-sm">
+          <span class="font-bold">${escaparHtml(item.tutor)}</span>
+          <span class="txt-2">${escaparHtml(item.telefone)}</span>
+        </p>
+
+        <div class="flex flex-wrap items-center gap-3 mt-auto">
+          ${item.status !== 'Em Atendimento' && item.status !== 'Concluído' ? `
+            <button onclick="alterarStatus(${itemId}, 'Em Atendimento')" class="lp-btn-ghost card-touch" title="Iniciar atendimento">Iniciar</button>` : ''}
+          ${item.status !== 'Concluído' ? `
+            <button onclick="alterarStatus(${itemId}, 'Concluído')" class="lp-btn-ghost ok card-touch" title="Marcar como concluído">Pronto</button>` : `
+            <button onclick="alterarStatus(${itemId}, 'Confirmado')" class="lp-btn-ghost card-touch">Reabrir</button>`}
+          <span class="acoes-texto">
+            <a href="${linkWhats}" target="_blank" rel="noopener" class="lp-btn-texto">WhatsApp</a>
+            <button onclick="enviarLembreteWhatsApp(${itemId})" class="lp-btn-texto" title="Enviar lembrete">Lembrete</button>
+            <button onclick="excluirAgendamento(${itemId})" class="lp-btn-texto perigo" title="Excluir agendamento">Excluir</button>
           </span>
         </div>
-
-        <!-- Informações do Tutor -->
-        <div class="bg-slate-900/40 p-2.5 rounded-xl border border-white/5 flex items-center justify-between text-xs">
-          <div>
-            <span class="text-slate-400 text-[10px] block">Tutor Responsável</span>
-            <span class="font-semibold text-slate-200">${escaparHtml(item.tutor)}</span>
-          </div>
-          <div class="text-right">
-            <span class="text-slate-400 text-[10px] block">Contato</span>
-            <span class="font-mono text-slate-300 text-[11px]">${escaparHtml(item.telefone)}</span>
-          </div>
-        </div>
-
-        <!-- Barra de Ações Rápidas -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/5">
-          <!-- Botão WhatsApp -->
-          <div class="flex items-center gap-1.5">
-            <a href="${linkWhats}" target="_blank" rel="noopener" class="lp-btn-ghost px-3 py-1.5 text-xs flex items-center gap-1.5 transition-all card-touch">
-              <span>WhatsApp</span>
-            </a>
-            <button onclick="enviarLembreteWhatsApp(${itemId})" class="lp-chip card-touch" title="Enviar lembrete">
-              Lembrete
-            </button>
-          </div>
-
-          <!-- Ações de Status -->
-          <div class="flex items-center gap-1">
-            ${item.status !== 'Em Atendimento' && item.status !== 'Concluído' ? `
-              <button onclick="alterarStatus(${itemId}, 'Em Atendimento')" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold card-touch lp-chip" title="Iniciar Banho/Tosa">
-                Iniciar
-              </button>
-            ` : ''}
-
-            ${item.status !== 'Concluído' ? `
-              <button onclick="alterarStatus(${itemId}, 'Concluído')" class="lp-chip card-touch" title="Marcar como Concluído">
-                Pronto
-              </button>
-            ` : `
-              <button onclick="alterarStatus(${itemId}, 'Confirmado')" class="px-2 py-1 text-slate-400 text-[10px] hover:text-slate-200">
-                Reabrir
-              </button>
-            `}
-
-            <button onclick="excluirAgendamento(${itemId})" class="p-1.5 text-xs text-slate-500 hover:text-[--bad] rounded-lg transition-colors" title="Excluir agendamento">
-              Excluir
-            </button>
-          </div>
-        </div>
-
-      </div>
+      </article>
     `;
   }).join('');
 }
@@ -641,6 +575,8 @@ function atualizarMetricasDoDia(dataFiltro) {
   const agendadosDia = agendamentosReais.filter(item => !dataFiltro || item.data === dataFiltro);
   
   const total = agendadosDia.length;
+  const hoje = dataLocalISO();
+  document.getElementById('tituloDia').innerText = dataFiltro === hoje ? 'Hoje' : (dataFiltro ? `Dia ${formatarDataBr(dataFiltro)}` : 'Todos os dias');
   const receita = agendadosDia
     .filter(i => i.status !== 'Cancelado')
     .reduce((acc, curr) => acc + (Number(curr.preco) || 0), 0);
@@ -695,13 +631,9 @@ function definirDataFiltroAmanha() {
 function filtrarStatus(status, botaoEl) {
   statusFiltroAtual = status;
   document.querySelectorAll('.btn-filtro-status').forEach(b => {
-    b.classList.remove('lp-btn-wine');
-    b.classList.add('lp-btn-ghost');
     b.setAttribute('aria-pressed', 'false');
   });
   if (botaoEl) {
-    botaoEl.classList.remove('lp-btn-ghost');
-    botaoEl.classList.add('lp-btn-wine');
     botaoEl.setAttribute('aria-pressed', 'true');
   }
   renderizarListaFiltrada();
@@ -903,6 +835,14 @@ window.addEventListener('storage', (e) => {
 });
 
 
+// Com uma loja só, o login já mostra o nome e a cor dela.
+async function mostrarLojaNoLogin() {
+  try {
+    const res = await fetch(urlPublica('config'));
+    if (res.ok && !LAVAPET_AUTH_STATE.token) aplicarIdentidadeVisual((await res.json()).config);
+  } catch (e) { /* sem servidor: fica o texto padrão */ }
+}
+
 // ===================================================
 //   7. INICIALIZAÇÃO DO SISTEMA
 // ===================================================
@@ -919,6 +859,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   } else {
     document.getElementById('authScreen').classList.remove('hidden');
     document.getElementById('dashboardScreen').classList.add('hidden');
+    mostrarLojaNoLogin();
   }
 
   // Notificações
@@ -1029,20 +970,20 @@ async function criarLoja(e) {
 async function carregarUsuariosDoPetshop() {
   const lista = document.getElementById('listaUsuariosPainel');
   if (!lista || !LAVAPET_AUTH_STATE.token || !LAVAPET_AUTH_STATE.selectedPetshopId) return;
-  lista.innerHTML = '<p class="text-xs text-slate-500">Carregando usuários...</p>';
+  lista.innerHTML = '<p class="text-xs txt-2">Carregando usuários...</p>';
   try {
     const data = await apiFetch(`/users?petshop_id=${encodeURIComponent(LAVAPET_AUTH_STATE.selectedPetshopId)}`);
     lista.innerHTML = (data.users || []).map((user) => `
-      <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/50 border border-white/10">
+      <div class="flex items-center justify-between gap-3 p-3 rounded-xl neu-poco">
         <div class="min-w-0">
-          <p class="text-xs font-bold text-slate-800 truncate">${escaparHtml(user.name)}</p>
-          <p class="text-[11px] text-slate-500 truncate">${escaparHtml(user.email)}</p>
+          <p class="text-xs font-bold txt truncate">${escaparHtml(user.name)}</p>
+          <p class="text-xs txt-2 truncate">${escaparHtml(user.email)}</p>
         </div>
-        <span class="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[#84364c]">${escaparHtml(user.role)}</span>
+        <span class="shrink-0 text-xs font-bold uppercase txt-marca">${escaparHtml(user.role)}</span>
       </div>
-    `).join('') || '<p class="text-xs text-slate-500">Nenhum usuário cadastrado.</p>';
+    `).join('') || '<p class="text-xs txt-2">Nenhum usuário cadastrado.</p>';
   } catch (err) {
-    lista.innerHTML = `<p class="text-xs text-red-500">${escaparHtml(err.message)}</p>`;
+    lista.innerHTML = `<p class="text-xs txt-erro">${escaparHtml(err.message)}</p>`;
   }
 }
 
@@ -1061,12 +1002,12 @@ async function criarUsuarioNoPainel(e) {
       }),
     });
     msg.innerText = 'Usuário cadastrado com sucesso.';
-    msg.className = 'text-xs font-semibold text-emerald-600';
+    msg.className = 'text-sm font-semibold txt-ok';
     document.getElementById('formNovoUsuario').reset();
     await carregarUsuariosDoPetshop();
   } catch (err) {
     msg.innerText = err.message;
-    msg.className = 'text-xs font-semibold text-red-500';
+    msg.className = 'text-sm font-semibold txt-erro';
   }
 }
 
@@ -1076,13 +1017,13 @@ function renderizarServicosConfig() {
   container.innerHTML = '';
   cfg.servicos.forEach((s, i) => {
     const linha = document.createElement('div');
-    linha.className = 'flex items-center gap-2';
+    linha.className = 'flex flex-wrap items-center gap-2';
     linha.innerHTML = `
-      <input type="text" value="${escaparHtml(s.nome)}" data-idx="${i}" data-campo="nome" class="srv-input flex-1 glass-input p-2.5 rounded-xl text-xs" placeholder="Nome">
-      <input type="text" value="${escaparHtml(s.descricao)}" data-idx="${i}" data-campo="descricao" class="srv-input flex-1 glass-input p-2.5 rounded-xl text-xs" placeholder="Descrição">
-      <input type="number" value="${Number(s.preco)}" data-idx="${i}" data-campo="preco" class="srv-input w-20 glass-input p-2.5 rounded-xl text-xs" placeholder="R$">
-      <input type="number" value="${Number(s.duracao) || 60}" data-idx="${i}" data-campo="duracao" class="srv-input w-20 glass-input p-2.5 rounded-xl text-xs" placeholder="min">
-      <button type="button" onclick="removerServicoConfig(${i})" class="px-2 py-2.5 rounded-xl bg-red-50 text-red-500 text-xs font-bold card-touch">Remover</button>`;
+      <input type="text" value="${escaparHtml(s.nome)}" data-idx="${i}" data-campo="nome" class="srv-input flex-1 min-w-[8rem] neu-campo" placeholder="Nome">
+      <input type="text" value="${escaparHtml(s.descricao)}" data-idx="${i}" data-campo="descricao" class="srv-input flex-1 min-w-[8rem] neu-campo" placeholder="Descrição">
+      <input type="number" value="${Number(s.preco)}" data-idx="${i}" data-campo="preco" class="srv-input w-20 neu-campo" placeholder="R$">
+      <input type="number" value="${Number(s.duracao) || 60}" data-idx="${i}" data-campo="duracao" class="srv-input w-20 neu-campo" placeholder="min">
+      <button type="button" onclick="removerServicoConfig(${i})" class="lp-btn-texto perigo">Remover</button>`;
     container.appendChild(linha);
   });
 }
@@ -1105,12 +1046,12 @@ function renderizarBloqueiosConfig() {
   const bloqueios = obterBloqueios();
   const container = document.getElementById('listaBloqueiosConfig');
   container.innerHTML = (bloqueios.datas || []).length === 0
-    ? '<p class="text-xs text-slate-400">Nenhuma data bloqueada.</p>'
+    ? '<p class="text-xs txt-2">Nenhuma data bloqueada.</p>'
     : '';
   (bloqueios.datas || []).forEach(d => {
     const chip = document.createElement('span');
-    chip.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-bold border border-rose-100';
-    chip.innerHTML = `${escaparHtml(formatarDataBr(d))} <button type="button" onclick="desbloquearData(${escaparHtml(JSON.stringify(d))})" class="font-black">x</button>`;
+    chip.className = 'lp-chip';
+    chip.innerHTML = `${escaparHtml(formatarDataBr(d))} <button type="button" onclick="desbloquearData(${escaparHtml(JSON.stringify(d))})" class="font-extrabold" aria-label="Desbloquear">×</button>`;
     container.appendChild(chip);
   });
 }
